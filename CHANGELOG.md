@@ -2,6 +2,11 @@
 
 All notable changes to cortex-atmrobbery are listed here. Versions follow semantic versioning.
 
+## 1.1.1 (2026-12-26)
+
+### Fixed
+- Fixed garbled textures when attaching a tow strap or pulling wall ATMs on servers with Cortex Banking Assets 1.1.0. Supports Cortex Banking Assets 1.1.0 and 1.2.0. Updating from 1.1.0 requires no banking upgrade, config changes, or database changes.
+
 ## 1.1.0 (2026-12-10)
 
 ### Added

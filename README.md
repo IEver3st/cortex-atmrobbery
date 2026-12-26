@@ -34,6 +34,10 @@ Other players see the robbery: the door and plate on the floor, the open bay, sp
 - An inventory: ox_inventory, cortex-inventory, qb-inventory, ps-inventory or ESX's own.
 - Optional: `cortex-dispatch` for police alerts. Without it the alert goes to `police:server:policeAlert`.
 
+## Updating to 1.1.1
+
+To update from 1.1.0, replace `cortex-atmrobbery` (including `stream`) while keeping your `config.lua` and `locales`. Restart the resource and reconnect to load the updated models. No banking upgrade, config changes, or database changes are needed.
+
 ## Updating to 1.1.0
 
 Back up your config and locale files before updating. Replace the entire resource (including `stream`), merge your existing settings into the updated files and keep the new `Config.Tow` block and strap prompts. Update `cortex-lib` to 4.6.0 or newer first. For the rebuilt machines, `cortex-banking` 1.3.0 with `cortex-banking-assets` 1.2.0 is recommended. Restart the resource and have players reconnect so the updated models load. Servers that already have the toolkit item do not need a database migration.

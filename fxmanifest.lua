@@ -4,7 +4,7 @@ game 'gta5'
 name 'Cortex ATM Robbery'
 author 'GSDMODS/CORTEX'
 description 'Rob Cortex Banking ATMs by hand or pull a wall machine loose with a vehicle and collect the dyed bundles'
-version '1.1.0'
+version '1.1.1'
 
 shared_scripts {
     '@cortex-lib/init.lua',
