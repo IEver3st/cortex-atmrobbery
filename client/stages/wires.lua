@@ -7,26 +7,43 @@ local LCD_HOLD_MS = 1800
 local function bay() return CxAtmRob.Bay or {} end
 
 local function paths(s)
-    local out = {}
+    local known = s.paths
+    if known and known.bay == s.rec.bay then return known end
+    local out = { bay = s.rec.bay, near = math.huge, far = -math.huge }
     local wires = bay().wires or {}
     for i = 1, CxAtmRob.WireCount do
         local w = wires[i]
         local list = {}
         if w and w.path then
-            for j, p in ipairs(w.path) do list[j] = World.point(s.rec, p.x, p.y, p.z) end
+            local near, far = math.huge, -math.huge
+            local minX, maxX, minZ, maxZ = math.huge, -math.huge, math.huge, -math.huge
+            for j, p in ipairs(w.path) do
+                list[j] = World.point(s.rec, p.x, p.y, p.z)
+                near, far = math.min(near, p.y), math.max(far, p.y)
+                minX, maxX = math.min(minX, p.x), math.max(maxX, p.x)
+                minZ, maxZ = math.min(minZ, p.z), math.max(maxZ, p.z)
+            end
+            list.flat = w.path
+            out.near, out.far = math.min(out.near, near), math.max(out.far, far)
+            list.minX, list.maxX, list.minZ, list.maxZ = minX, maxX, minZ, maxZ
         end
         out[i] = list
     end
+    out.plane, out.normal = World.point(s.rec, 0.0, 0.03, 0.0), World.normal(s.rec)
+    s.paths = out
     return out
 end
 
 local function terminals(s)
-    local out = {}
+    local known = s.posts
+    if known and known.bay == s.rec.bay then return known end
+    local out = { bay = s.rec.bay }
     local left = bay().terminals and bay().terminals.left or {}
     for i = 1, CxAtmRob.WireCount do
         local t = left[i]
         out[i] = { at = t and World.point(s.rec, t.x, t.y - 0.004, t.z) }
     end
+    s.posts = out
     return out
 end
 
@@ -91,7 +108,7 @@ local function probe(s, wire, at)
     Fx.sound('probe', at, 0.6)
     CreateThread(function()
         local reading = Rob.await('probe', s.id, wire)
-        if Rob.session ~= s or not reading then return end
+        if Rob.session ~= s or s.rec.snap.drawer or not reading then return end
         showReading(s, wire, reading)
     end)
 end
@@ -134,21 +151,30 @@ local function unclip(s, index, at)
     end)
 end
 
+function Wires.live(s)
+    return s.probing ~= nil or s.pulling ~= nil or s.grabbing ~= nil or s.rec.lifted ~= nil or next(s.rec.anims) ~= nil
+        or (s.snipAt ~= nil and GetGameTimer() - s.snipAt < 300)
+end
+
 function Wires.frame(s, nx, ny)
     local tool = s.tool
     local hoverLabel, hoverStatus
     local tip, dir
-    local plane = World.point(s.rec, 0.0, 0.03, 0.0)
-    local normal = World.normal(s.rec)
-    local targets = {}
+    local known = paths(s)
+    local plane, normal = known.plane, known.normal
+    local targets = s.ui and {} or nil
 
     if tool == 'meter' or tool == 'cutters' then
-        local wire, _, point = Pointer.nearestPath(nx, ny, paths(s), WIRE_PX)
-        if wire ~= s.hover then
+        local wire, _, point
+        local origin, ray = Geo.ray(nx, ny)
+        if s.ui or s.hover then
+            wire, _, point = Pointer.nearestPath(nx, ny, known, WIRE_PX, not s.ui and s.hover or nil, origin, ray)
+        end
+        if s.ui and wire ~= s.hover then
             s.hover = wire
             if wire then Fx.sound('tick', nil, 0.3) end
         end
-        if wire then
+        if wire and s.ui then
             hoverLabel = wireLabel(wire)
             if s.rec.snap.cut[wire] then
                 hoverStatus = L('hud.cut')
@@ -159,7 +185,7 @@ function Wires.frame(s, nx, ny)
         if s.probing and tool == 'meter' then
             tip = s.probing.at
         else
-            tip = point or Pointer.onPlane(nx, ny, plane, normal) or plane
+            tip = point or (origin and Geo.hitPlane(origin, ray, plane, normal)) or plane
         end
         dir = Tools.handDir(tip, tool == 'meter' and 0.10 or 0.13, 0.15)
         local closed = tool == 'cutters' and s.snipAt and GetGameTimer() - s.snipAt < 220
@@ -172,11 +198,12 @@ function Wires.frame(s, nx, ny)
             s.hover = hover
             if hover then Fx.sound('tick', nil, 0.3) end
         end
-        for i, t in ipairs(list) do
-            local sp = t.at and Pointer.screen(t.at)
-            if sp then targets[#targets + 1] = { x = sp.x, y = sp.y, kind = 'terminal', hot = hover == i, taken = jumperAt(s, i) ~= nil or (s.clip and s.clip.terminal == i) } end
+        for i, t in ipairs(s.ui and list or {}) do
+            local sx, sy
+            if t.at then sx, sy = Geo.placed(t) end
+            if sx then targets[#targets + 1] = { x = sx, y = sy, kind = 'terminal', hot = hover == i, taken = jumperAt(s, i) ~= nil or (s.clip and s.clip.terminal == i) or false } end
         end
-        if hover then
+        if hover and s.ui then
             local taken = jumperAt(s, hover)
             hoverLabel = L('hud.terminal', hover)
             if taken then hoverStatus = L('hud.unclip') elseif s.clip then hoverStatus = L('hud.bridge') end
@@ -188,20 +215,22 @@ function Wires.frame(s, nx, ny)
         if s.clip then
             Tools.hold('hand', 'clip', s.clip.at - normal * 0.003, Tools.handDir(s.clip.at, -0.05, 0.16), 0.0)
         end
-    elseif tool == 'hand' then
+    elseif tool == 'hand' and (s.ui or s.pulling) then
         Tools.drop('hand')
         Tools.drop('clip')
-        hoverLabel = Cassette.frame(s, nx, ny, targets)
+        hoverLabel = Cassette.frame(s, nx, ny, targets or {})
     end
 
-    if tool ~= 'hand' then Nui.send({ type = 'targets', list = targets }) end
-    Nui.send({ type = 'hover', label = hoverLabel or false, status = hoverStatus or false })
+    if s.ui then
+        if tool ~= 'hand' then Nui.send({ type = 'targets', list = targets }) end
+        Nui.send({ type = 'hover', label = hoverLabel or false, status = hoverStatus or false })
+    end
 
     if s.reading and GetGameTimer() > s.reading.untilAt and not s.probing then
         s.reading = nil
         Tools.lcd({ type = 'reading', reading = false })
     end
-    Tools.meter(tool == 'meter' or s.reading ~= nil)
+    Tools.meter(tool == 'meter' or (tool ~= 'hand' and s.reading ~= nil))
 end
 
 function Wires.down(s, button, nx, ny)
@@ -257,7 +286,7 @@ function Wires.up(s, button)
 end
 
 function Wires.select(s, tool)
-    if tool == s.tool then return end
+    if s.rec.snap.drop or s.rec.snap.drawer or tool == s.tool then return end
     if tool ~= 'meter' and tool ~= 'cutters' and tool ~= 'jumper' and tool ~= 'hand' then return end
     if s.tool == 'hand' then
         Cassette.up(s)
@@ -273,6 +302,9 @@ function Wires.select(s, tool)
 end
 
 function Wires.help(s)
+    if s.rec.snap.drop or s.rec.snap.drawer then
+        return { { label = L('help.use'), value = 'LMB' }, { label = L('help.leave'), value = 'ESC' } }
+    end
     local rows = {
         { label = L('help.tools'), value = '1-4' },
         { label = L('help.use'), value = 'LMB' },

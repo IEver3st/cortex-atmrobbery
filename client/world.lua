@@ -20,11 +20,38 @@ local function seeded(id, salt)
     return x - math.floor(x)
 end
 
+local function standing(snap)
+    return not (snap.tow or snap.flight or snap.drop)
+end
+
+local function clearOfWall(snap)
+    local c, out = Geo.v3(snap.coords), snap.out or 0.0
+    if out <= 0.0 or not standing(snap) then return c end
+    return c - Geo.frame(c, snap.rot).forward * out
+end
+
 local function frames(rec)
     local def = CxAtmRob.Machines[rec.snap.model]
     rec.def = def
-    rec.base = Geo.frame(rec.snap.coords, rec.snap.rot)
-    rec.bay = Geo.frame(rec.snap.coords, rec.snap.rot, def.bay)
+    local coords, rot = clearOfWall(rec.snap), rec.snap.rot
+    local landed = rec.snap.drop
+    if landed then coords, rot = landed, landed.rot end
+    if landed and landed.recovery then
+        local center = Geo.frame(coords, rot, vector3(0.0, 0.0, CxAtmRob.Chassis[rec.snap.model].center)).at
+        local found, ground = GetGroundZFor_3dCoord(center.x, center.y, center.z + 1.5, false)
+        if found and math.abs(ground - center.z) < 1.6 then
+            coords = vector3(landed.x, landed.y, ground + CxAtmRob.Wall[rec.snap.model])
+        end
+    end
+    rec.floor = nil
+    rec.base = Geo.frame(coords, rot)
+    rec.bay = Geo.frame(coords, rot, def.bay)
+    if landed and landed.loose then
+        local p = Geo.v3(landed.at)
+        local found, ground = GetGroundZFor_3dCoord(p.x, p.y, p.z + 1.3, false)
+        if not found or math.abs(ground - p.z) > 1.8 then ground = rec.snap.coords.z end
+        rec.bay = Geo.frame(vector3(p.x, p.y, ground + 0.105), vector3(0.0, 0.0, landed.yaw + 0.0))
+    end
 end
 
 function World.point(rec, x, y, z)
@@ -37,8 +64,17 @@ end
 
 local function attach(rec, obj, x, y, z, rx, ry, rz)
     if not obj or not rec.twin then return end
+    rx, ry, rz = (rx or 0.0) + 0.0, (ry or 0.0) + 0.0, (rz or 0.0) + 0.0
+    local pose = rec.poses[obj]
+    if not pose then
+        pose = {}
+        rec.poses[obj] = pose
+    elseif pose.twin == rec.twin and pose.x == x and pose.y == y and pose.z == z and pose.rx == rx and pose.ry == ry and pose.rz == rz then
+        return
+    end
+    pose.twin, pose.x, pose.y, pose.z, pose.rx, pose.ry, pose.rz = rec.twin, x, y, z, rx, ry, rz
     local b = rec.def.bay
-    AttachEntityToEntity(obj, rec.twin, -1, b.x + x, b.y + y, b.z + z, (rx or 0.0) + 0.0, (ry or 0.0) + 0.0, (rz or 0.0) + 0.0,
+    AttachEntityToEntity(obj, rec.twin, -1, b.x + x, b.y + y, b.z + z - rec.center, rx, ry, rz,
         false, false, false, false, 2, true)
 end
 
@@ -59,11 +95,23 @@ local function outOfService(rec, on)
     pcall(function() exports['cortex-banking']:SetMachineOutOfService('atmrob:' .. rec.id, on and rec.snap.coords or nil) end)
 end
 
+local function underneath(def)
+    if not def.bank then return { def.vanilla } end
+    local list = {}
+    for name in pairs(CxAtmRob.Wall) do
+        list[#list + 1] = name
+        list[#list + 1] = CxAtmRob.Machines[name].vanilla
+    end
+    return list
+end
+
 local function hide(rec)
     if rec.hidden then return end
     local c = rec.snap.coords
     CreateModelHide(c.x + 0.0, c.y + 0.0, c.z + 0.0, HIDE_RADIUS, rec.def.hash, true)
-    CreateModelHide(c.x + 0.0, c.y + 0.0, c.z + 0.0, HIDE_RADIUS, joaat(rec.def.vanilla), true)
+    for _, name in ipairs(underneath(rec.def)) do
+        CreateModelHide(c.x + 0.0, c.y + 0.0, c.z + 0.0, HIDE_RADIUS, joaat(name), true)
+    end
     rec.hidden = true
     outOfService(rec, true)
 end
@@ -72,7 +120,9 @@ local function unhide(rec)
     if not rec.hidden then return end
     local c = rec.snap.coords
     RemoveModelHide(c.x + 0.0, c.y + 0.0, c.z + 0.0, HIDE_RADIUS, rec.def.hash, false)
-    RemoveModelHide(c.x + 0.0, c.y + 0.0, c.z + 0.0, HIDE_RADIUS, joaat(rec.def.vanilla), false)
+    for _, name in ipairs(underneath(rec.def)) do
+        RemoveModelHide(c.x + 0.0, c.y + 0.0, c.z + 0.0, HIDE_RADIUS, joaat(name), false)
+    end
     rec.hidden = false
     outOfService(rec, false)
 end
@@ -88,17 +138,22 @@ end)
 
 local function makeTwin(rec)
     if rec.twin then return true end
-    local hash = Rob.model(rec.def.open)
+    local spec = (rec.snap.tow or rec.snap.flight or rec.snap.drop) and CxAtmRob.Chassis[rec.snap.model]
+    local hash = Rob.model(spec and spec.model or rec.def.open)
     if not hash or recs[rec.id] ~= rec or rec.twin then return rec.twin ~= nil end
-    local c, r = rec.snap.coords, rec.snap.rot
-    local obj = CreateObjectNoOffset(hash, c.x + 0.0, c.y + 0.0, c.z + 0.0, false, false, false)
+    local c, r = clearOfWall(rec.snap), rec.snap.rot
+    rec.center = spec and spec.center or 0.0
+    local obj = CreateObjectNoOffset(hash, c.x + 0.0, c.y + 0.0, c.z + rec.center, false, false, spec ~= nil)
     if obj == 0 then return false end
     SetEntityRotation(obj, r.x + 0.0, r.y + 0.0, r.z + 0.0, 2, false)
-    SetEntityCoordsNoOffset(obj, c.x + 0.0, c.y + 0.0, c.z + 0.0, false, false, false)
+    SetEntityCoordsNoOffset(obj, c.x + 0.0, c.y + 0.0, c.z + rec.center, false, false, false)
     FreezeEntityPosition(obj, true)
     SetEntityAsMissionEntity(obj, true, true)
     SetEntityInvincible(obj, true)
     rec.twin = obj
+    rec.poses = {}
+    if rec.snap.drop then frames(rec) end
+    Tow.update(rec)
     return true
 end
 
@@ -112,7 +167,10 @@ local function part(rec, key, model)
         World.wake()
         return held and DoesEntityExist(held.obj) and held.obj or nil
     end
-    if held then Rob.delete(held.obj) end
+    if held then
+        rec.poses[held.obj] = nil
+        Rob.delete(held.obj)
+    end
     kit[key] = nil
     if not ready then return nil end
     local obj = Rob.spawn(model, World.point(rec, 0.0, 0.0, 0.0))
@@ -124,6 +182,7 @@ end
 local function drop(rec, key)
     local held = rec.kit[key]
     if not held then return end
+    rec.poses[held.obj] = nil
     Rob.delete(held.obj)
     rec.kit[key] = nil
 end
@@ -176,6 +235,20 @@ local function doorBent(rec)
     return x, y, z, pitch, 0.0, -yaw
 end
 
+function World.doorFrame(rec)
+    local x, y, z, pitch, _, yaw = doorBent(rec)
+    local a, b = math.rad(yaw), math.rad(pitch)
+    local bay = rec.bay
+    local right = bay.right * math.cos(a) + bay.forward * math.sin(a)
+    local forward = bay.forward * math.cos(a) - bay.right * math.sin(a)
+    return {
+        at = World.point(rec, x, y, z),
+        right = right,
+        forward = forward * math.cos(b) + bay.up * math.sin(b),
+        up = bay.up * math.cos(b) - forward * math.sin(b),
+    }
+end
+
 local function animate(rec, key, ms, from, to, arc, done)
     rec.anims[key] = { started = now(), ms = ms, from = from, to = to, arc = arc or 0.0, done = done }
     World.wake()
@@ -210,6 +283,24 @@ local function placeDoor(rec)
     else
         attach(rec, obj, doorFloor(rec))
     end
+end
+
+function World.flexDoor(rec, point, load)
+    local lever = rec.lever
+    if point then
+        if not lever then
+            lever = {}
+            rec.lever = lever
+        elseif lever.point == point and lever.value == load then
+            return
+        end
+        lever.point, lever.value = point, load
+    elseif lever then
+        rec.lever = nil
+    else
+        return
+    end
+    if rec.kitOn and not rec.anims.door and not rec.snap.flight and not rec.snap.drop then placeDoor(rec) end
 end
 
 local function placePlate(rec)
@@ -330,9 +421,11 @@ local function placeLamp(rec)
     local lamp = rig('lamp')
     if not lamp then return end
     local want
+    rec.blink = nil
     if s.stage ~= 'dead' and not s.unpowered then
         if Fx.alarmOn(rec.id) then
-            want = (now() // 260) % 2 == 0 and lamp.red or nil
+            rec.blink = now() // 260
+            want = rec.blink % 2 == 0 and lamp.red or nil
         else
             want = s.bolt and lamp.green or lamp.red
         end
@@ -348,6 +441,9 @@ end
 local function cassetteSlide(rec)
     local c = rig('cassette')
     local travel = c and c.travel or 0.150
+    if c and c.bundle and c.slots[1] and not (rec.snap.drop and rec.snap.drop.loose) then
+        travel = math.max(travel, c.slots[1].y + c.bundle.l * 0.5 - 0.006)
+    end
     local anim = rec.anims.drawer
     if anim then
         local t = Geo.clamp((now() - anim.started) / anim.ms, 0.0, 1.0)
@@ -359,6 +455,18 @@ local function cassetteSlide(rec)
     return rec.snap.drawer and -travel or 0.0
 end
 
+local function attachCash(rec, obj, x, y, z, pitch, roll, yaw)
+    if not (rec.snap.drop and rec.snap.drop.loose) then
+        return attach(rec, obj, x, y, z, pitch, roll, yaw)
+    end
+    rec.poses[obj] = nil
+    if IsEntityAttached(obj) then DetachEntity(obj, false, false) end
+    local p = World.point(rec, x, y, z)
+    FreezeEntityPosition(obj, true)
+    SetEntityCoordsNoOffset(obj, p.x, p.y, p.z, false, false, false)
+    SetEntityRotation(obj, pitch or 0.0, roll or 0.0, rec.bay.rot.z + (yaw or 0.0), 2, false)
+end
+
 local function placeCassette(rec)
     local s = rec.snap
     local c = rig('cassette')
@@ -366,7 +474,7 @@ local function placeCassette(rec)
     local slide = cassetteSlide(rec)
     rec.slide = slide
     local obj = part(rec, 'cassette', c.model)
-    if obj then attach(rec, obj, 0.0, slide, 0.0) end
+    if obj then attachCash(rec, obj, 0.0, slide, 0.0) end
     local bundle = c.bundle
     for i = 1, CxAtmRob.SlotCount do
         local key = 'bundle' .. i
@@ -376,15 +484,19 @@ local function placeCassette(rec)
             local b = part(rec, key, s.dye and bundle.dyed or bundle.model)
             if b then
                 if lifted then
-                    local t = Geo.clamp((now() - lifted.started) / 420, 0.0, 1.0)
-                    local k = Geo.ease(t)
-                    attach(rec, b, at.x * (1.0 - k), at.y + slide - k * 0.20, at.z + k * 0.09, -k * 35.0, 0.0, k * 12.0)
+                    local t = Geo.clamp((now() - lifted.started) / 490, 0.0, 1.0)
+                    local lift = Geo.ease(t / 0.40)
+                    local reach = Geo.ease((t - 0.32) / 0.68)
+                    local tuck = Geo.ease((t - 0.68) / 0.32)
+                    local height = Geo.lerp(at.z, 0.010, lift) + 0.025 * math.sin(math.pi * reach)
+                    attachCash(rec, b, at.x * (1.0 - reach * 0.75), at.y + slide - 0.32 * reach,
+                        height - tuck * 0.15, -lift * 9.0 - reach * 17.0, 0.0, reach * 10.0)
                     if t >= 1.0 and not s.slots[i] then
                         rec.lifted = nil
                         drop(rec, key)
                     end
                 else
-                    attach(rec, b, at.x, at.y + slide, at.z)
+                    attachCash(rec, b, at.x, at.y + slide, at.z)
                 end
             end
         else
@@ -403,8 +515,13 @@ local function placeAll(rec)
     if not rec.twin then return end
     local was = rec.waiting
     rec.waiting = false
-    placeDoor(rec)
-    placePlate(rec)
+    if rec.snap.flight or rec.snap.drop then
+        drop(rec, 'door')
+        drop(rec, 'plate')
+    else
+        placeDoor(rec)
+        placePlate(rec)
+    end
     placeScrews(rec)
     placeCore(rec)
     placeWires(rec)
@@ -419,8 +536,42 @@ World.placeAll = placeAll
 
 local function busy(rec)
     if rec.waiting and now() - (rec.waitSince or 0) < 10000 then return true end
-    return next(rec.anims) ~= nil or rec.lever ~= nil or rec.turn ~= nil or rec.pull ~= nil or rec.lifted ~= nil
-        or Fx.alarmOn(rec.id) or (Rob.session and Rob.session.id == rec.id)
+    return next(rec.anims) ~= nil or rec.turn ~= nil or rec.pull ~= nil or rec.lifted ~= nil
+        or rec.blink ~= nil
+end
+
+local function moving(rec)
+    return next(rec.anims) ~= nil or rec.turn ~= nil or rec.pull ~= nil or rec.lifted ~= nil
+end
+
+local function placeMoving(rec)
+    local anims = rec.anims
+    if not (rec.snap.flight or rec.snap.drop) then
+        if anims.door then placeDoor(rec) end
+        if anims.plate then placePlate(rec) end
+    end
+    local screws = rec.turn ~= nil
+    for key in pairs(anims) do
+        if key:sub(1, 5) == 'screw' then screws = true end
+    end
+    if screws then placeScrews(rec) end
+    if anims.bolt then placeBolt(rec) end
+    if rec.pull or rec.lifted or anims.drawer then placeCassette(rec) end
+end
+
+local FULL_MS, WAIT_MS, REST_MS = 1000, 50, 50
+
+local function advance(rec, at)
+    local active = moving(rec)
+    if at - (rec.placedAt or 0) >= (rec.waiting and WAIT_MS or FULL_MS) or (rec.moved and not active) then
+        rec.placedAt = at
+        placeAll(rec)
+    elseif active then
+        placeMoving(rec)
+    end
+    if rec.blink and (rec.blink ~= at // 260 or not Fx.alarmOn(rec.id)) then placeLamp(rec) end
+    rec.moved = active
+    return active
 end
 
 local animating = false
@@ -429,15 +580,16 @@ function World.wake()
     animating = true
     CreateThread(function()
         while true do
-            local any = false
+            local any, active = false, false
+            local at = now()
             for _, rec in pairs(recs) do
-                if rec.kitOn and busy(rec) then
+                if rec.kitOn and (busy(rec) or rec.moved) then
                     any = true
-                    placeAll(rec)
+                    if advance(rec, at) then active = true end
                 end
             end
             if not any then break end
-            Wait(0)
+            Wait(active and 0 or REST_MS)
         end
         animating = false
     end)
@@ -474,9 +626,11 @@ local function transitions(rec, old, new)
         World.wake()
         Fx.sound('bolt', World.point(rec, 0.16, 0.03, 0.0))
     end
-    if not old.drawer and new.drawer and not rec.pull then
-        rec.anims.drawer = { started = now(), ms = SLIDE_MS }
-        World.wake()
+    if not old.drawer and new.drawer then
+        if not rec.pull then
+            rec.anims.drawer = { started = now(), ms = SLIDE_MS }
+            World.wake()
+        end
         Fx.sound('drawer', World.point(rec, 0.0, -0.1, -0.06))
     end
     if new.drawer then rec.pull = nil end
@@ -503,6 +657,7 @@ local function kitOff(rec)
 end
 
 local function twinOff(rec)
+    Tow.clear(rec)
     kitOff(rec)
     if rec.twin then
         Rob.delete(rec.twin)
@@ -534,6 +689,9 @@ function World.apply(id, snap)
     local rec = recs[id]
     if not snap then
         if rec then
+            if rec.snap.tow and rec.snap.worker == GetPlayerServerId(PlayerId()) then
+                Rob.notify('inform', L('tow.cancel'))
+            end
             twinOff(rec)
             unhide(rec)
             Fx.forget(id)
@@ -545,14 +703,15 @@ function World.apply(id, snap)
     if not CxAtmRob.Machines[snap.model] then return end
     local old = rec and rec.snap
     if not rec then
-        rec = { id = id, kit = {}, anims = {}, hidden = false }
+        rec = { id = id, kit = {}, anims = {}, poses = {}, hidden = false }
         recs[id] = rec
     end
     rec.snap = snap
-    if not old then frames(rec) end
+    if not old or (snap.drop and not old.drop) or standing(snap) ~= standing(old) then frames(rec) end
+    Tow.update(rec, old)
     Fx.alarm(id, rec.base.base, tonumber(snap.alarmLeft) or 0)
     stream(rec, GetEntityCoords(PlayerPedId()))
-    transitions(rec, old, snap)
+    if not snap.flight and (not snap.drop or (old and old.drop)) then transitions(rec, old, snap) end
     if rec.kitOn then placeAll(rec) end
     if Fx.alarmOn(id) then World.wake() end
     if Session and Session.updated then Session.updated(rec, old) end
@@ -560,7 +719,7 @@ end
 
 function World.find(coords)
     for _, rec in pairs(recs) do
-        if #(rec.base.base - coords) < 0.5 then return rec end
+        if #(Geo.v3(rec.snap.coords) - coords) < 0.5 then return rec end
     end
     return nil
 end
@@ -599,7 +758,7 @@ local function sync()
     TriggerServerEvent('cortex-atmrobbery:server:sync')
 end
 
-RegisterNetEvent('QBCore:Client:OnPlayerLoaded', function() SetTimeout(1500, sync) end)
+lib.framework.onLoaded(function() SetTimeout(1500, sync) end)
 
 CreateThread(function()
     Wait(1500)

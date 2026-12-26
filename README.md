@@ -2,15 +2,19 @@
 
 [![Cortex ATM Robbery](https://raw.githubusercontent.com/IEver3st/gsd-tebex-media/main/heroes/atmrobbery.jpg)](https://gsdmods.com/scripts/cortex-atm-robbery?utm_source=github&utm_medium=readme&utm_campaign=cortex-atm-robbery)
 
-**[Download Latest Release (v1.0.0)](https://github.com/IEver3st/cortex-atmrobbery/releases/latest)** · [Product Page](https://gsdmods.com/scripts/cortex-atm-robbery?utm_source=github&utm_medium=readme&utm_campaign=cortex-atm-robbery) · [All 36 Cortex Scripts](https://gsdmods.com/scripts?utm_source=github&utm_medium=readme&utm_campaign=cortex-atm-robbery) · [Docs](https://gsdmods.com/docs?utm_source=github&utm_medium=readme&utm_campaign=cortex-atm-robbery) · [Discord](https://discord.com/invite/gsdmods)
-
-> **Free direct download — no Tebex checkout or Asset Escrow required.** Download the ready-to-drop `cortex-atmrobbery-1.0.0.zip` from [GitHub Releases](https://github.com/IEver3st/cortex-atmrobbery/releases/latest) and extract `cortex-atmrobbery` into your FiveM `resources/` folder.
-
 Rob a Cortex Banking ATM with your own hands. Pry the service door off with a crowbar, back the screws out of the cover plate, read the wiring with a multimeter, bridge and cut the right wires, then pull the cash cassette and take the bundles out one by one. Every step happens on the machine itself, close up, with the mouse. Every machine is wired differently, and the server decides what each wire does.
 
-Free addon for [Cortex Banking](https://gsdmods.com/scripts).
+Free addon for [Cortex Banking](https://gsdmods.com/scripts/cortex-banking?utm_source=github&utm_medium=readme&utm_campaign=cortex-atm-robbery-1-1).
 
-## What a robbery looks like
+## Vehicle pull
+
+With an ATM toolkit in your inventory, park a vehicle 4 to 8 metres in front of a wall ATM. Run `/atmstrap` from the driver's seat (or bind it in FiveM key bindings), walk to the machine within 60 seconds and press **G** to attach the strap, then get back into the same vehicle and drive away from the wall. Run `/atmstrap` again to cancel before the machine breaks free.
+
+Each side of the cabinet loads separately, and your pull speed, angle and slight variations in mounting strength decide when it breaks free. As the cabinet peels away in stages, the rails snap back, the sign hangs from one corner and the machine tumbles under gravity while concrete debris breaks loose in view of nearby players. The landing spot and final sign angle sync across clients, while small chips scatter locally and ground debris settles along gentle slopes. Wait for the machine to stop moving; if the drawer lands blocked, the cash cassette pops free beside it. Press **G** at the cassette and click the top bundles to collect them. Vehicle pulls always trigger the alarm and dye packs, and bundles pay 30% by default. Anyone can take over an abandoned machine under the standard police, toolkit and cooldown checks.
+
+`Config.Tow` configures availability, strap range, pull distance and drive-away time. Set `enabled = false` to keep hand robberies only. Only the three base wall ATM models can be pulled with a vehicle. Maze Bank, Pacific Standard and the freestanding store ATM remain hand-only. Any custom ATM placement needs an accurate heading and clear ground in front for the cabinet to fall.
+
+## Hand robbery
 
 1. **Service door.** Hold a crowbar, face the machine and press **G**. Set the bar in a seam, pull down and hold it in the band until the seam gives. Pull too hard and the bar slips. Three seams and the door comes off.
 2. **Cover plate.** Seat the driver on a screw and circle counter-clockwise. Turn too fast and the driver cams out. Four screws and the plate drops.
@@ -24,15 +28,20 @@ Other players see the robbery: the door and plate on the floor, the open bay, sp
 ## Requirements
 
 - OneSync.
-- [`cortex-lib`](https://github.com/IEver3st/cortex-lib/releases/latest), started first.
-- `cortex-banking` 1.1.0 or newer and `cortex-banking-assets` 1.1.0 or newer. The robbery works on Cortex ATMs, the service door and open bay are part of the 1.1.0 models, and Banking 1.1.0 takes a robbed machine out of service.
-- `ox_inventory`, or a bridge resource named `ox_inventory` that answers its `GetItemCount`, `Items`, `CanCarryItem` and `AddItem` exports (Cortex Inventory ships one).
+- [`cortex-lib`](https://github.com/IEver3st/cortex-lib/releases/latest) 4.6.0 or newer, started first.
+- Qbox, QBCore or ESX.
+- `cortex-banking` 1.1.0 or newer and `cortex-banking-assets` 1.1.0 or newer. QBCore and ESX servers need `cortex-banking` 1.2.0 or newer, and `cortex-banking` 1.3.0 with `cortex-banking-assets` 1.2.0 is recommended for the rebuilt machines. The robbery works on Cortex ATMs, the service door and open bay are part of the 1.1.0 models, and Banking 1.1.0 takes a robbed machine out of service.
+- An inventory: ox_inventory, cortex-inventory, qb-inventory, ps-inventory or ESX's own.
 - Optional: `cortex-dispatch` for police alerts. Without it the alert goes to `police:server:policeAlert`.
+
+## Updating to 1.1.0
+
+Back up your config and locale files before updating. Replace the entire resource (including `stream`), merge your existing settings into the updated files and keep the new `Config.Tow` block and strap prompts. Update `cortex-lib` to 4.6.0 or newer first. For the rebuilt machines, `cortex-banking` 1.3.0 with `cortex-banking-assets` 1.2.0 is recommended. Restart the resource and have players reconnect so the updated models load. Servers that already have the toolkit item do not need a database migration.
 
 ## Install
 
-1. Put `cortex-atmrobbery` in your resources and `ensure cortex-atmrobbery` after `cortex-lib`, `cortex-banking-assets`, `cortex-banking` and `ox_inventory`.
-2. Add the kit to `ox_inventory/data/items.lua` (the same entry is in `install/ox_inventory_items.lua`) and copy `install/images/atm_toolkit.png` to `ox_inventory/web/images`:
+1. Put `cortex-atmrobbery` in your resources and `ensure cortex-atmrobbery` after `cortex-lib`, `cortex-banking-assets`, `cortex-banking` and your inventory.
+2. Add the kit item. QBCore: paste `install/qb_items.lua` into `qb-core/shared/items.lua`. ESX: run `install/esx_items.sql`. Copy `install/images/atm_toolkit.png` into your inventory's image folder. ox_inventory: add it to `ox_inventory/data/items.lua` (the same entry is in `install/ox_inventory_items.lua`) and copy the image to `ox_inventory/web/images`:
 
    ```lua
    ['atm_toolkit'] = {
@@ -103,17 +112,15 @@ set cortex_atmrobbery_webhook "https://discord.com/api/webhooks/..."
 
 Cortex Banking exports `SetMachineOutOfService(key, coords)`. Pass a unique key and the machine's coords to stop players using that ATM, and `nil` coords to put it back. Any player at that machine is sent away from its screen.
 
-The server owns every outcome. A client only asks for an action (pry a seam, turn a screw, cut a wire, bridge two terminals, pull, take a bundle) and the server checks range, the tool in the inventory, the stage, the minimum time for each step and a rate limit before it answers. The wire roles never leave the server.
+The driver's client simulates the falling cabinet while the server validates the driver's position, routing bucket, movement bounds and settle time before syncing the final pose and unlocking loot. Nearby players receive the validated motion samples, and if the driver disconnects or the cabinet fails to settle, the server places it at a reachable landing spot after 8.5 seconds.
+
+The server owns rewards and robbery state. Clients only request actions (pry a seam, turn a screw, cut a wire, bridge two terminals, pull or take a bundle), and the server verifies range, required inventory items, current stage, minimum step duration and rate limits before approving. Wire roles never leave the server.
 
 ## Support
 
 [gsdmods.com](https://gsdmods.com)
 
 ## More from Cortex
-
-Cortex ATM Robbery is free and stays free.
-
-> **Requires [Cortex Banking](https://gsdmods.com/scripts/cortex-banking?utm_source=github&utm_medium=social&utm_campaign=cortex-atm-robbery&utm_content=parent-banking) 1.1.0+:** 4 retail banks, rebuilt 3D ATMs, physical PIN cards, cheques, credit scores, loans & vaults — available standalone, in [**Cortex Complete**](https://gsdmods.com/scripts/cortex-complete?utm_source=github&utm_medium=social&utm_campaign=cortex-atm-robbery&utm_content=parent-complete), or with [**Cortex All-Access**](https://gsdmods.com/scripts/cortex-all-access?utm_source=github&utm_medium=social&utm_campaign=cortex-atm-robbery&utm_content=parent-all-access).
 
 ### Standout Paid Scripts
 
@@ -132,12 +139,3 @@ Cortex ATM Robbery is free and stays free.
 - [**Cortex Complete**](https://gsdmods.com/scripts/cortex-complete?utm_source=github&utm_medium=social&utm_campaign=cortex-atm-robbery&utm_content=bundle-complete) — 21-script Season 1 lifetime collection, zero subscription.
 - [**Cortex Interface Kit**](https://gsdmods.com/scripts/cortex-interface-kit?utm_source=github&utm_medium=social&utm_campaign=cortex-atm-robbery&utm_content=bundle-interface) — HUD, Chat, Spawn, Multicharacter & Loading Screen in one design.
 - [**Cortex All-Access**](https://gsdmods.com/scripts/cortex-all-access?utm_source=github&utm_medium=social&utm_campaign=cortex-atm-robbery&utm_content=bundle-all-access) — Every current paid script + every new release on day one (monthly or annual).
-
-### Support, Updates & Seasonal Sales
-
-- **Discord:** [discord.gg/gsdmods](https://discord.gg/gsdmods) — setup help, config presets, release pings & holiday sales
-- **Docs:** [gsdmods.com/docs](https://gsdmods.com/docs?utm_source=github&utm_medium=social&utm_campaign=cortex-atm-robbery&utm_content=docs) · **Catalog:** [gsdmods.com/scripts](https://gsdmods.com/scripts?utm_source=github&utm_medium=social&utm_campaign=cortex-atm-robbery&utm_content=footer-store)
-
-### All Free Cortex Scripts
-
-[`cortex-lib`](https://github.com/IEver3st/cortex-lib) · [`cortex-daily`](https://github.com/IEver3st/cortex-daily) · [`cortex-echo`](https://github.com/IEver3st/cortex-echo) · [`cortex-gunsmith`](https://github.com/IEver3st/cortex-gunsmith) · [`cortex-alpr`](https://github.com/IEver3st/cortex-alpr) · [`cortex-thrusters`](https://github.com/IEver3st/cortex-thrusters) · [`cortex-pause`](https://github.com/IEver3st/cortex-pause) · [`cortex-admin`](https://github.com/IEver3st/cortex-admin-releases) · [`cortex-drone`](https://github.com/IEver3st/cortex-drone) · [`cortex-droneraces`](https://github.com/IEver3st/cortex-droneraces) · [`cortex-megaphone`](https://github.com/IEver3st/cortex-megaphone) · [`cortex-newspaper`](https://github.com/IEver3st/cortex-newspaper) · [`cortex-minigames`](https://github.com/IEver3st/cortex-minigames) · [`cortex-atmrobbery`](https://github.com/IEver3st/cortex-atmrobbery) · [`cortex-vendrobbery`](https://github.com/IEver3st/cortex-vendrobbery) · [Cortex Dispatch (Free)](https://gsdmods.com/scripts/cortex-dispatch?utm_source=github&utm_medium=social&utm_campaign=cortex-atm-robbery&utm_content=free-dispatch)

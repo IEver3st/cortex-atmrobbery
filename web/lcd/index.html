@@ -4,26 +4,36 @@
 <meta charset="UTF-8">
 <title>meter</title>
 <style>
+  :root {
+    --panel: #9fb09a;
+    --ink: #17201a;
+    --standby: rgba(23, 32, 26, 0.16);
+    --ghost: rgba(23, 32, 26, 0.09);
+    --segment: rgba(23, 32, 26, 0.1);
+    --digits: Consolas, 'Courier New', monospace;
+  }
   html, body {
     margin: 0;
     width: 512px;
     height: 256px;
-    overflow: hidden;
-    background: #9fb09a;
+    overflow: clip;
+    background: transparent;
   }
   .lcd {
+    background: var(--panel);
     position: absolute;
     inset: 0;
     display: grid;
     grid-template-columns: 1fr auto;
     grid-template-rows: auto 1fr auto;
     padding: 18px 26px 16px 22px;
-    color: #17201a;
-    font-family: Consolas, 'Courier New', monospace;
+    color: var(--ink);
+    font-family: var(--digits);
     font-weight: 700;
   }
-  .flags { grid-column: 1 / -1; display: flex; gap: 18px; font-size: 22px; letter-spacing: 1px; color: rgba(23, 32, 26, 0.16); }
-  .flags .on { color: #17201a; }
+  .flags { grid-column: 1 / -1; display: flex; gap: 18px; font-size: 22px; color: var(--standby); }
+  .flags span { letter-spacing: 1px; }
+  .flags .on { color: var(--ink); }
   .value {
     align-self: center;
     justify-self: end;
@@ -33,17 +43,17 @@
     font-variant-numeric: tabular-nums;
     padding-right: 10px;
   }
-  .ghost { color: rgba(23, 32, 26, 0.09); position: absolute; }
+  .ghost { color: var(--ghost); position: absolute; }
   .unit { align-self: end; padding-bottom: 34px; font-size: 40px; line-height: 1; }
   .bar { grid-column: 1 / -1; height: 14px; display: flex; gap: 3px; }
-  .seg { flex: 1; background: rgba(23, 32, 26, 0.1); }
-  .seg.on { background: #17201a; }
-  .warn { color: #17201a; }
+  .seg { flex: 1; background: var(--segment); }
+  .seg.on { background: var(--ink); }
+  .warn { color: var(--ink); }
 </style>
 </head>
 <body>
 <div class="lcd">
-  <div class="flags"><span id="auto" class="on">AUTO</span><span id="dc">DC</span><span id="ac">AC</span><span id="hv">⚡</span><span id="hold">HOLD</span></div>
+  <div class="flags"><span id="auto" class="on">AUTO</span><span id="dc">DC</span><span id="ac">AC</span><svg id="hv" width="23" height="24" viewBox="0 0 23 24" aria-label="High voltage"><path fill="currentColor" d="M13 2 4 14h6L8 23l11-14h-7z"/></svg><span id="hold">HOLD</span></div>
   <div class="value" id="value">0.00</div>
   <div class="unit" id="unit">V</div>
   <div class="bar" id="bar"></div>
@@ -88,7 +98,7 @@
     unitEl.textContent = 'V';
     flags.dc.className = live && !ac ? 'on' : '';
     flags.ac.className = ac ? 'on' : '';
-    flags.hv.className = live && v > 60 ? 'on warn' : '';
+    flags.hv.setAttribute('class', live && v > 60 ? 'on warn' : '');
     flags.hold.className = '';
     const full = ac ? 400 : 40;
     const lit = Math.round(Math.min(1, v / full) * SEGS);

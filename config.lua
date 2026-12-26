@@ -1,6 +1,7 @@
 Config = {}
 
 Config.Locale = 'en'
+Config.FoleyVolume = 0.35
 
 Config.Keys = {
     start = 'G',
@@ -9,6 +10,13 @@ Config.Keys = {
 Config.Tools = {
     crowbar = 'WEAPON_CROWBAR',
     kit = 'atm_toolkit',
+}
+
+Config.Tow = {
+    enabled = true,
+    attachRadius = 8.0,
+    pullDistance = 3.5,
+    timeout = 60,
 }
 
 Config.Police = {

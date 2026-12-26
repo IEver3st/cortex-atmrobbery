@@ -1,11 +1,9 @@
 Robbery = Robbery or {}
+local FW = lib.framework
 
 local function playerName(source)
-    local ok, player = pcall(function() return exports.qbx_core:GetPlayer(source) end)
-    if ok and player and player.PlayerData then
-        local info = player.PlayerData.charinfo or {}
-        return ('%s %s (%s)'):format(info.firstname or '?', info.lastname or '?', player.PlayerData.citizenid or '?')
-    end
+    local cid = FW.characterId(source)
+    if cid then return ('%s (%s)'):format(FW.characterName(source), cid) end
     return GetPlayerName(source) or ('player %s'):format(source)
 end
 
@@ -14,15 +12,11 @@ function Robbery.identity(source)
 end
 
 function Robbery.restrained(source)
-    local ok, player = pcall(function() return exports.qbx_core:GetPlayer(source) end)
-    if not ok or not player or not player.PlayerData then return false end
-    local meta = player.PlayerData.metadata or {}
-    return meta.isdead or meta.inlaststand or meta.ishandcuffed or false
+    return FW.isIncapacitated(source)
 end
 
 function Robbery.policeOnDuty()
-    local ok, count = pcall(function() return exports.qbx_core:GetDutyCountType(Config.Police.jobType) end)
-    return ok and tonumber(count) or 0
+    return FW.dutyCount(Config.Police.jobType, Config.Police.jobs)
 end
 
 function Robbery.audit(source, action, machine, detail)

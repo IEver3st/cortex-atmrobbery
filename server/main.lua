@@ -41,14 +41,22 @@ local function limited(source, action)
     return false
 end
 
+local function inReach(ped, machine, at, extra)
+    local pos = GetEntityCoords(ped)
+    if not machine or not machine.drop then return #(pos - at) <= CxAtmRob.Reach + extra end
+    local delta = pos - machine.workAt
+    return math.abs(delta.z) < 2.0 and #(vector2(delta.x, delta.y)) <= 1.6
+end
+
 local function session(source, id, action)
     id = math.tointeger(id)
     local machine = id and machines[id]
     if not machine or machine.worker ~= source or working[source] ~= id then return nil end
+    if machine.tow or machine.flight or (machine.drop and action ~= 'grab') then return nil end
     local ped = fit(source)
     if not ped then return nil end
     if GetPlayerRoutingBucket(source) ~= machine.bucket then return nil end
-    if #(GetEntityCoords(ped) - machine.at) > CxAtmRob.Reach then return nil end
+    if not inReach(ped, machine, machine.at, 0.0) then return nil end
     if limited(source, action) then return nil end
     if KIT[action] and not Robbery.hasTool(source, 'kit') then return nil end
     machine.lastAct = os.time()
@@ -60,7 +68,7 @@ local function enterStage(machine, stage)
     machine.stageAt = GetGameTimer()
 end
 
-lib.callback.register('cortex-atmrobbery:begin', function(source, model, coords, rot)
+lib.callback.register('cortex-atmrobbery:begin', function(source, model, coords, rot, towNet)
     if type(model) ~= 'string' or not CxAtmRob.Machines[model] then return { ok = false, error = 'invalid' } end
     local at, turn = vector(coords), vector(rot)
     if not at or not turn then return { ok = false, error = 'invalid' } end
@@ -68,13 +76,14 @@ lib.callback.register('cortex-atmrobbery:begin', function(source, model, coords,
     local ped = fit(source)
     if not ped then return { ok = false, error = 'unfit' } end
     if working[source] then return { ok = false, error = 'busy' } end
-    local heading
-    at, heading = Robbery.locate(model, at)
+    local heading, out
+    at, heading, out = Robbery.locate(model, at)
     if not at then return { ok = false, error = 'invalid' } end
     turn = vector3(0.0, 0.0, (heading or turn.z) + 0.0)
-    if #(GetEntityCoords(ped) - at) > CxAtmRob.Reach + 0.5 then return { ok = false, error = 'far' } end
-
-    local machine = Robbery.find(GetPlayerRoutingBucket(source), at)
+    local bucket = GetPlayerRoutingBucket(source)
+    local machine = Robbery.find(bucket, at)
+    if not inReach(ped, machine, at, 0.5) then return { ok = false, error = 'far' } end
+    if machine and (machine.tow or machine.flight or towNet or (machine.readyAt or 0) > GetGameTimer()) then return { ok = false, error = 'busy' } end
     local fresh = not machine or machine.openedBy ~= Robbery.identity(source)
     if machine then
         if machine.stage == 'empty' or machine.stage == 'dead' then return { ok = false, error = 'spent' } end
@@ -90,13 +99,22 @@ lib.callback.register('cortex-atmrobbery:begin', function(source, model, coords,
     end
 
     local stage = machine and machine.stage or 'door'
-    if stage == 'door' and not Robbery.hasTool(source, 'crowbar') then
+    if not towNet and stage == 'door' and not Robbery.hasTool(source, 'crowbar') then
         return { ok = false, error = 'tool', tool = Robbery.toolLabel('crowbar') }
     end
     if not Robbery.hasTool(source, 'kit') then return { ok = false, error = 'tool', tool = Robbery.toolLabel('kit') } end
 
+    if working[source] or GetPlayerRoutingBucket(source) ~= bucket or Robbery.find(bucket, at) ~= machine
+        or (machine and machine.worker) then return { ok = false, error = 'busy' } end
+    local rig
+    if towNet then
+        if Config.Tow.enabled and CxAtmRob.Wall[model] and heading then
+            rig = Robbery.rig(source, towNet, at, heading)
+        end
+        if not rig then return { ok = false, error = 'vehicle' } end
+    end
     if not machine then
-        machine = Robbery.create(source, model, at, turn)
+        machine = Robbery.create(source, model, at, turn, out)
         machine.stageAt = GetGameTimer()
         Robbery.audit(source, 'opened', machine, ('%d bundles'):format(machine.bundles))
     elseif fresh then
@@ -109,6 +127,7 @@ lib.callback.register('cortex-atmrobbery:begin', function(source, model, coords,
     machine.repairAt = nil
     machine.lastAct = os.time()
     working[source] = machine.id
+    if rig then Robbery.watchTow(machine, rig) end
     Robbery.broadcast(machine)
     return { ok = true, machine = Robbery.snapshot(machine) }
 end)
@@ -236,9 +255,9 @@ lib.callback.register('cortex-atmrobbery:grab', function(source, id, slot)
             machine.stage = 'empty'
             Robbery.finish(machine)
             Robbery.audit(source, 'emptied', machine, ('$%d over %d bundles, last payout unconfirmed'):format(machine.paid, machine.bundles))
-            Robbery.broadcast(machine)
         end
-        return { ok = false, error = amount }
+        Robbery.broadcast(machine)
+        return { ok = false, error = 'unconfirmed' }
     end
     if left == 0 then
         machine.stage = 'empty'
@@ -250,8 +269,8 @@ lib.callback.register('cortex-atmrobbery:grab', function(source, id, slot)
     return { ok = true, amount = amount, left = left, total = machine.paid }
 end)
 
-RegisterNetEvent('cortex-atmrobbery:server:leave', function()
-    Robbery.release(source)
+RegisterNetEvent('cortex-atmrobbery:server:leave', function(id)
+    if working[source] == id then Robbery.release(source) end
 end)
 
 RegisterNetEvent('cortex-atmrobbery:server:sync', function()

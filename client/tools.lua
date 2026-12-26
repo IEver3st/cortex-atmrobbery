@@ -1,10 +1,20 @@
 Tools = {}
 
+local crossProduct = cross or Geo.cross
 local T = CxAtmRob.Tools or {}
 local ws = lib.worldScreen
 
 local held = {}
+local CHECK_EVERY = 30
 local lcd = { page = nil, swap = nil }
+local METER_AT = vector3(-0.135, 0.30, -0.092)
+local meterAxes = {}
+do
+    local z = Geo.norm(-METER_AT)
+    local tilt = Geo.norm(vector3(0.18, 0.0, 1.0))
+    local y = Geo.norm(tilt - z * Geo.dot(tilt, z))
+    meterAxes.x, meterAxes.y, meterAxes.z = crossProduct(y, z), y, z
+end
 
 local function quat(X, Y, Z)
     local m00, m01, m02 = X.x, Y.x, Z.x
@@ -27,10 +37,10 @@ end
 
 function Tools.basis(z, hint, spin)
     z = Geo.norm(z)
-    local x = Geo.cross(hint, z)
-    if #x < 1e-4 then x = Geo.cross(vector3(0.0, 0.0, 1.0), z) end
+    local x = crossProduct(hint, z)
+    if #x < 1e-4 then x = crossProduct(vector3(0.0, 0.0, 1.0), z) end
     x = Geo.norm(x)
-    local y = Geo.cross(z, x)
+    local y = crossProduct(z, x)
     if spin and spin ~= 0.0 then
         local a = math.rad(spin)
         local c, s = math.cos(a), math.sin(a)
@@ -49,7 +59,10 @@ end
 local function object(slot, name, variant)
     local want = model(name, variant)
     local h = held[slot]
-    if h and h.model == want and DoesEntityExist(h.obj) then return h.obj end
+    if h and h.model == want then
+        h.uses = (h.uses or 0) + 1
+        if h.uses % CHECK_EVERY ~= 0 or DoesEntityExist(h.obj) then return h.obj end
+    end
     if want and Rob.ready(want) == false then return h and DoesEntityExist(h.obj) and h.obj or nil end
     if h then Rob.delete(h.obj) end
     held[slot] = nil
@@ -62,15 +75,36 @@ local function object(slot, name, variant)
     return obj
 end
 
-function Tools.hold(slot, name, tip, dir, spin, variant)
+local forwardFirst = nil
+
+local function pose(obj, x, y, z, at)
+    if not SetEntityMatrix then
+        SetEntityCoordsNoOffset(obj, at.x, at.y, at.z, false, false, false)
+        local qx, qy, qz, qw = quat(x, y, z)
+        SetEntityQuaternion(obj, qx, qy, qz, qw)
+        return
+    end
+    if forwardFirst == false then
+        SetEntityMatrix(obj, x.x, x.y, x.z, y.x, y.y, y.z, z.x, z.y, z.z, at.x, at.y, at.z)
+        return
+    end
+    SetEntityMatrix(obj, y.x, y.y, y.z, x.x, x.y, x.z, z.x, z.y, z.z, at.x, at.y, at.z)
+    if forwardFirst then return end
+    local along = GetOffsetFromEntityInWorldCoords(obj, 0.0, 1.0, 0.0) - GetOffsetFromEntityInWorldCoords(obj, 0.0, 0.0, 0.0)
+    forwardFirst = Geo.dot(along, y) > 0.9
+    if not forwardFirst then pose(obj, x, y, z, at) end
+end
+
+function Tools.hold(slot, name, tip, dir, spin, variant, axis)
     local obj = object(slot, name, variant)
     if not obj then return nil end
     local v = Geo.view
-    local hint = v and v.up or vector3(0.0, 0.0, 1.0)
+    local hint = axis or (v and v.up) or vector3(0.0, 0.0, 1.0)
+    local h = held[slot]
+    if h.tip == tip and h.dir == dir and h.hint == hint and h.spin == spin then return obj end
+    h.tip, h.dir, h.hint, h.spin = tip, dir, hint, spin
     local x, y, z = Tools.basis(dir, hint, spin)
-    SetEntityCoordsNoOffset(obj, tip.x, tip.y, tip.z, false, false, false)
-    local qx, qy, qz, qw = quat(x, y, z)
-    SetEntityQuaternion(obj, qx, qy, qz, qw)
+    pose(obj, x, y, z, tip)
     return obj
 end
 
@@ -125,15 +159,11 @@ function Tools.meter(on)
     lcdPage()
     local obj = object('meter', 'meter')
     if not obj then return end
-    local at = v.pos + v.forward * 0.30 - v.right * 0.135 - v.up * 0.092
-    local facing = Geo.norm(v.pos - at)
-    local z = facing
-    local tilt = Geo.norm(v.up + v.right * 0.18)
-    local y = Geo.norm(tilt - z * Geo.dot(tilt, z))
-    local x = Geo.cross(y, z)
-    SetEntityCoordsNoOffset(obj, at.x, at.y, at.z, false, false, false)
-    local qx, qy, qz, qw = quat(x, y, z)
-    SetEntityQuaternion(obj, qx, qy, qz, qw)
+    if held.meter.view == v then return end
+    held.meter.view = v
+    local r, f, u, a = v.right, v.forward, v.up, meterAxes
+    pose(obj, r * a.x.x + f * a.x.y + u * a.x.z, r * a.y.x + f * a.y.y + u * a.y.z, r * a.z.x + f * a.z.y + u * a.z.z,
+        v.pos + r * METER_AT.x + f * METER_AT.y + u * METER_AT.z)
 end
 
 AddEventHandler('onResourceStop', function(name)

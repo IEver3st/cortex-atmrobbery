@@ -21,7 +21,7 @@ local function legend(s)
 end
 
 function Session.tools(s)
-    if s.stage == 'wires' or s.stage == 'cassette' then
+    if not s.rec.snap.drop and not s.rec.snap.drawer and (s.stage == 'wires' or s.stage == 'cassette') then
         Nui.send({ type = 'tools', list = Wires.toolList(s), active = s.tool })
     else
         Nui.send({ type = 'tools', list = {}, active = false })
@@ -40,7 +40,7 @@ function Session.notebook(s)
 end
 
 local function hudStage(s)
-    Nui.send({ type = 'stage', stage = s.stage, hint = L('hint.' .. s.stage), machine = L(s.rec.def.label) })
+    Nui.send({ type = 'stage', stage = s.stage, hint = L((s.rec.snap.drop or s.rec.snap.drawer) and 'hint.loot' or 'hint.' .. s.stage), machine = L(s.rec.def.label) })
 end
 
 local function hudStrikes(s, flash)
@@ -49,6 +49,11 @@ end
 
 local function standPoint(rec)
     local f = rec.base
+    if rec.snap.drop then
+        local axis = rec.snap.drop.loose and rec.bay.forward or f.up
+        local dir = Geo.norm(vector3(axis.x, axis.y, 0.0))
+        return rec.bay.at - dir * (rec.snap.drop.loose and 0.6 or 0.72), math.deg(math.atan(-dir.x, dir.y)) % 360.0
+    end
     local b = rec.def.bay
     local at = Geo.toWorld(f, 0.0, b.y - STAND_BACK, 0.0)
     return at, rec.snap.rot.z % 360.0
@@ -90,6 +95,15 @@ local function hud(visible)
     end)
 end
 
+local function useHand(s)
+    s.tool, s.clip, s.probing, s.reading, s.hover = 'hand', nil, nil, nil, nil
+    Tools.drop('hand')
+    Tools.drop('clip')
+    Tools.meter(false)
+    Nui.send({ type = 'notes', open = false })
+    Camera.stage('cassette')
+end
+
 local function enterStage(s, stage)
     local before = stageModule(s.stage)
     local after = stageModule(stage)
@@ -98,9 +112,8 @@ local function enterStage(s, stage)
     s.stage = stage
     s.hover = nil
     if after and (after ~= before or was == nil) and after.enter then after.enter(s) end
-    if stage == 'cassette' and was == 'wires' then
-        s.tool = 'hand'
-        Camera.stage('cassette')
+    if stage == 'cassette' and (was == 'wires' or s.rec.snap.drawer) then
+        useHand(s)
     elseif stage == 'wires' or stage == 'cassette' then
         Camera.stage(s.tool == 'hand' and 'cassette' or 'wires')
     else
@@ -133,29 +146,50 @@ function Session.finish(reason)
     else
         ClearPedTasks(ped)
     end
-    TriggerServerEvent('cortex-atmrobbery:server:leave')
+    TriggerServerEvent('cortex-atmrobbery:server:leave', s.id)
     World.wake()
 end
 
 local function tooFar(s)
     local ped = PlayerPedId()
+    Camera.ped = ped
     if IsEntityDead(ped) or IsPedRagdoll(ped) or IsPedInAnyVehicle(ped, false) or IsPedCuffed(ped) then return true end
-    return #(GetEntityCoords(ped) - s.rec.base.base) > CxAtmRob.Reach
+    return #(GetEntityCoords(ped) - s.rec.bay.at) > CxAtmRob.Reach
 end
+
+local RANGE_MS, STILL_MS, UI_MS, LABEL_MS = 150, 250, 33, 50
 
 local function loop(s)
     CreateThread(function()
+        local rangeAt, stillAt, uiAt = 0, 0, 0
+        local owed = false
+        local seen = {}
         while Rob.session == s do
-            if tooFar(s) then
-                Session.finish('distance')
-                return
+            local now = GetGameTimer()
+            if now >= rangeAt then
+                rangeAt = now + RANGE_MS
+                if tooFar(s) then
+                    Session.finish('distance')
+                    return
+                end
             end
-            local nx, ny = Pointer.pos()
-            Camera.sway(nx, ny)
-            DisableAllControlActions(0)
-            if GetGameTimer() >= (Camera.readyAt or 0) then
+            local nx, ny = Pointer.pos(now)
+            if nx ~= seen.swayX or ny ~= seen.swayY then
+                seen.swayX, seen.swayY = nx, ny
+                Camera.sway(nx, ny)
+            end
+            Camera.frame(now)
+            if not IsNuiFocused() or IsNuiFocusKeepingInput() then DisableAllControlActions(0) end
+            if now >= (Camera.readyAt or 0) then
                 local m = stageModule(s.stage)
-                if m then
+                if m and (now >= stillAt or s.touched or (owed and now >= uiAt) or nx ~= seen.x or ny ~= seen.y or Geo.view ~= seen.view
+                    or s.rec.snap ~= seen.snap or s.stage ~= seen.stage or s.tool ~= seen.tool or m.live(s)) then
+                    stillAt = now + STILL_MS
+                    s.ui = s.touched or now >= uiAt
+                    if s.ui then uiAt = now + ((s.tool == 'jumper' or s.lever or s.turn) and UI_MS or LABEL_MS) end
+                    owed = not s.ui
+                    s.touched = false
+                    seen.x, seen.y, seen.view, seen.snap, seen.stage, seen.tool = nx, ny, Geo.view, s.rec.snap, s.stage, s.tool
                     local ok, err = pcall(m.frame, s, nx, ny)
                     if not ok then print(('^1[cortex-atmrobbery]^7 %s frame: %s'):format(s.stage, tostring(err))) end
                 end
@@ -177,7 +211,6 @@ function Session.start(rec)
     CreateThread(function()
         pose(s)
         if Rob.session ~= s then return end
-        World.wake()
         Camera.enter(rec, rec.snap.stage)
         enterStage(s, rec.snap.stage)
         hudStrikes(s, false)
@@ -211,7 +244,12 @@ function Session.updated(rec, old)
         end
         return
     end
-    if snap.stage ~= s.stage then enterStage(s, snap.stage) end
+    if snap.stage ~= s.stage then
+        enterStage(s, snap.stage)
+    elseif snap.drawer and old and not old.drawer then
+        useHand(s)
+        hudStage(s)
+    end
     if snap.stage == 'wires' or snap.stage == 'cassette' then
         Session.tools(s)
         Session.notebook(s)
@@ -299,7 +337,6 @@ function Session.outcome(s, action, effect, at)
     end
     if action == 'grab' then
         Fx.sound('grab', at)
-        Fx.frontend('PICK_UP', 'HUD_FRONTEND_DEFAULT_SOUNDSET')
         Nui.send({ type = 'cash', amount = effect.amount, total = effect.total or effect.amount, dyed = s.rec.snap.dye })
     end
 end
@@ -314,6 +351,7 @@ local function key(s, name, down)
         Session.finish('leave')
         return
     end
+    if s.rec.snap.drop or s.rec.snap.drawer then return end
     if name == 'Tab' then
         if s.stage == 'wires' or s.stage == 'cassette' then
             Nui.send({ type = 'notes', open = down })
@@ -331,6 +369,7 @@ function Session.input(data)
     local s = Rob.session
     if not s or s.closing or not s.stage then return end
     if GetGameTimer() < (Camera.readyAt or 0) then return end
+    s.touched = true
     local m = stageModule(s.stage)
     local kind = data.kind
     if kind == 'tool' and type(data.id) == 'string' then

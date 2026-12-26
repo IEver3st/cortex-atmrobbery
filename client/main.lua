@@ -11,33 +11,43 @@ local function startKey()
     return Config.Keys.start
 end
 
-local function crowbarOut()
-    local item = Config.Tools.crowbar
-    if item == false then return true end
-    return GetSelectedPedWeapon(PlayerPedId()) == joaat(item)
-end
+local crowbar = Config.Tools.crowbar and joaat(Config.Tools.crowbar)
 
 local function inFront(pos, f)
     local d = pos - f.at
     return Geo.dot(d, f.forward) < 0.15
 end
 
-local function candidate(pos)
+local atmHashes = nil
+
+local function getAtmHashes()
+    if atmHashes then return atmHashes end
+    atmHashes = {}
+    for hash in pairs(Rob.hashes) do
+        atmHashes[#atmHashes + 1] = hash
+    end
+    return atmHashes
+end
+
+local function candidate(pos, tow, hasBar)
     local best, bestD
     for _, rec in pairs(World.recs) do
         local at = World.point(rec, 0.0, 0.0, 0.0)
         local d = #(vector2(pos.x, pos.y) - vector2(at.x, at.y))
-        if d < REACH and math.abs(pos.z - at.z) < 2.0 and inFront(pos, rec.bay) and (not bestD or d < bestD) then
-            best, bestD = { rec = rec, at = at, model = rec.snap.model, coords = rec.base.base, rot = Geo.v3(rec.snap.rot) }, d
+        if d < REACH and math.abs(pos.z - at.z) < 2.0 and (rec.snap.drop or inFront(pos, rec.bay)) and (not bestD or d < bestD) then
+            best, bestD = { rec = rec, at = at, model = rec.snap.model, coords = Geo.v3(rec.snap.coords), rot = Geo.v3(rec.snap.rot) }, d
         end
     end
-    local pool = GetGamePool('CObject')
-    for i = 1, #pool do
-        local entity = pool[i]
-        local name = Rob.hashes[GetEntityModel(entity)]
-        if name and IsEntityVisible(entity) then
+    if not tow and not hasBar then return best end
+    local hashes = getAtmHashes()
+    local searchR = REACH + 1.2
+    for i = 1, #hashes do
+        local hash = hashes[i]
+        local entity = GetClosestObjectOfType(pos.x, pos.y, pos.z, searchR, hash, false, false, false)
+        if entity ~= 0 and IsEntityVisible(entity) then
+            local name = Rob.hashes[hash]
             local coords = GetEntityCoords(entity)
-            if not World.find(coords) then
+            if name and (not tow or CxAtmRob.Wall[name]) and not World.find(coords) then
                 local rot = GetEntityRotation(entity, 2)
                 local f = Geo.frame(coords, rot, CxAtmRob.Machines[name].bay)
                 local d = #(vector2(pos.x, pos.y) - vector2(f.at.x, f.at.y))
@@ -50,14 +60,16 @@ local function candidate(pos)
     return best
 end
 
-local function labelFor(c)
+local function labelFor(c, tow, hasBar)
     if c.rec then
         local snap = c.rec.snap
+        if snap.tow or snap.flight or c.rec.falling then return nil end
         if snap.stage == 'empty' or snap.stage == 'dead' then return nil end
         if snap.worker and snap.worker ~= GetPlayerServerId(PlayerId()) then return nil end
-        return L('prompt.resume')
+        return L(snap.drop and 'prompt.loot' or 'prompt.resume')
     end
-    if not crowbarOut() then return nil end
+    if tow and CxAtmRob.Wall[c.model] then return L('prompt.strap') end
+    if not hasBar then return nil end
     return L('prompt.start')
 end
 
@@ -78,23 +90,38 @@ local function showPrompt(c, label)
 end
 
 CreateThread(function()
+    local lastPos = nil
+    local lastCrowbar = false
+    local nextForceAt = 0
     while true do
         local sleep = SCAN_MS
         local ped = PlayerPedId()
         if Rob.session or IsPedInAnyVehicle(ped, false) or IsEntityDead(ped) or IsPedCuffed(ped) then
             near = nil
+            lastPos = nil
             hidePrompt()
             sleep = 1000
         else
-            local c = candidate(GetEntityCoords(ped))
-            local label = c and labelFor(c)
-            if c and label then
-                near = c
-                showPrompt(c, label)
-                sleep = NEAR_MS
-            else
-                near = nil
-                hidePrompt()
+            local now = GetGameTimer()
+            local pos = GetEntityCoords(ped)
+            local tow = Tow.net()
+            local hasBar = not crowbar or GetSelectedPedWeapon(ped) == crowbar
+            local mode = tow or hasBar
+            local moved = not lastPos or #(pos - lastPos) >= 0.4
+            if near ~= nil or moved or mode ~= lastCrowbar or now >= nextForceAt or next(World.recs) ~= nil then
+                lastPos = pos
+                lastCrowbar = mode
+                nextForceAt = now + 3500
+                local c = candidate(pos, tow, hasBar)
+                local label = c and labelFor(c, tow, hasBar)
+                if c and label then
+                    near = c
+                    showPrompt(c, label)
+                    sleep = NEAR_MS
+                else
+                    near = nil
+                    hidePrompt()
+                end
             end
         end
         Wait(sleep)
@@ -108,17 +135,21 @@ end)
 local starting = false
 
 local ERRORS = {
-    invalid = 'begin.invalid', unfit = 'begin.unfit', busy = 'begin.busy', far = 'begin.far', spent = 'begin.spent',
+    vehicle = 'begin.vehicle', invalid = 'begin.invalid', unfit = 'begin.unfit', busy = 'begin.busy', far = 'begin.far', spent = 'begin.spent',
     taken = 'begin.taken', cooldown = 'begin.cooldown', police = 'begin.police', tool = 'begin.tool',
 }
 
 local function begin(c)
     if starting or Rob.session then return end
     starting = true
-    local result = Rob.await('begin', c.model, c.coords, c.rot)
-    starting = false
-    if type(result) ~= 'table' then return end
+    local net = not c.rec and CxAtmRob.Wall[c.model] and Tow.net() or nil
+    local result = Rob.await('begin', c.model, c.coords, c.rot, net)
+    if type(result) ~= 'table' then
+        starting = false
+        return
+    end
     if not result.ok then
+        starting = false
         local key = ERRORS[result.error] or 'begin.invalid'
         if result.error == 'cooldown' then
             Rob.notify('error', L(key, result.minutes or 1))
@@ -132,16 +163,28 @@ local function begin(c)
         return
     end
     local snap = result.machine
-    World.apply(snap.id, snap)
-    local rec = World.get(snap.id)
-    if not rec then return end
-    local deadline = GetGameTimer() + 4000
-    while not rec.twin and GetGameTimer() < deadline do Wait(50) end
-    if not rec.twin then
-        Rob.notify('error', L('begin.assets'))
-        TriggerServerEvent('cortex-atmrobbery:server:leave')
+    if snap.tow and not Tow.accept(net) then
+        starting = false
+        TriggerServerEvent('cortex-atmrobbery:server:leave', snap.id)
         return
     end
+    World.apply(snap.id, snap)
+    local rec = World.get(snap.id)
+    if not rec then
+        starting = false
+        TriggerServerEvent('cortex-atmrobbery:server:leave', snap.id)
+        return
+    end
+    local deadline = GetGameTimer() + 4000
+    while World.get(snap.id) == rec and not rec.twin and GetGameTimer() < deadline do Wait(50) end
+    starting = false
+    if World.get(snap.id) ~= rec or rec.snap.worker ~= GetPlayerServerId(PlayerId()) then return end
+    if not rec.twin then
+        Rob.notify('error', L('begin.assets'))
+        TriggerServerEvent('cortex-atmrobbery:server:leave', snap.id)
+        return
+    end
+    if rec.snap.tow then return Tow.attached() end
     Session.start(rec)
 end
 
@@ -156,6 +199,7 @@ RegisterKeyMapping('+cortexatmrob_start', L('keymap.start'), 'keyboard', Config.
 
 RegisterNetEvent('cortex-atmrobbery:client:effect', function(id, kind, data)
     local rec = World.get(id)
+    if kind == 'motion' then return Tow.motion(rec, data) end
     if not rec or not rec.kitOn then return end
     local mine = Rob.session and Rob.session.id == id
     data = type(data) == 'table' and data or {}
@@ -189,13 +233,15 @@ end)
 CreateThread(function()
     while true do
         local any = false
-        local cam = GetFinalRenderedCamCoord()
-        for _, rec in pairs(World.recs) do
-            if rec.kitOn and (rec.snap.unpowered or rec.sparking) and rec.snap.stage == 'dead' then
-                local at = World.point(rec, 0.02, 0.02, 0.04)
-                if #(cam - at) < 30.0 then
-                    any = true
-                    if math.random() < 0.55 then Fx.sparks(at + vector3((math.random() - 0.5) * 0.12, 0.0, (math.random() - 0.5) * 0.06), 0.22 + math.random() * 0.2) end
+        if next(World.recs) ~= nil then
+            local cam = GetFinalRenderedCamCoord()
+            for _, rec in pairs(World.recs) do
+                if rec.kitOn and (rec.snap.unpowered or rec.sparking) and rec.snap.stage == 'dead' then
+                    local at = World.point(rec, 0.02, 0.02, 0.04)
+                    if #(cam - at) < 30.0 then
+                        any = true
+                        if math.random() < 0.55 then Fx.sparks(at + vector3((math.random() - 0.5) * 0.12, 0.0, (math.random() - 0.5) * 0.06), 0.22 + math.random() * 0.2) end
+                    end
                 end
             end
         end

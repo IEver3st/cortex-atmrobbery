@@ -42,6 +42,12 @@ local tools = section('Tools')
 itemName('Config.Tools.crowbar', tools, 'crowbar', 'WEAPON_CROWBAR')
 itemName('Config.Tools.kit', tools, 'kit', 'atm_toolkit')
 
+local tow = section('Tow')
+tow.enabled = want('Config.Tow.enabled', tow.enabled, 'boolean', true)
+number('Config.Tow.attachRadius', tow, 'attachRadius', 8.0, 5.0, 12.0)
+number('Config.Tow.pullDistance', tow, 'pullDistance', 3.5, 3.2, 6.0)
+number('Config.Tow.timeout', tow, 'timeout', 60, 15, 120)
+
 local police = section('Police')
 number('Config.Police.required', police, 'required', 0, 0, 64)
 police.jobType = want('Config.Police.jobType', police.jobType, 'string', 'leo')

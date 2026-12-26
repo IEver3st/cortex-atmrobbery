@@ -8,12 +8,16 @@ local CAM_OUT_LOSS = 0.6
 local function plate() return CxAtmRob.Bay and CxAtmRob.Bay.plate end
 
 local function points(s)
+    local known = s.heads
+    if known and known.bay == s.rec.bay and known.snap == s.rec.snap then return known end
     local p = plate()
-    local out = {}
+    local out = { bay = s.rec.bay, snap = s.rec.snap }
     for i = 1, CxAtmRob.ScrewCount do
         local at = p and p.screws and p.screws[i]
         out[i] = { at = at and World.point(s.rec, at.x, (p.y or 0.010) - 0.003, at.z), skip = s.rec.snap.screws[i] or false }
     end
+    out.plane, out.rest, out.normal = World.point(s.rec, 0.0, (p and p.y or 0.010) - 0.02, 0.0), World.point(s.rec, 0.0, -0.05, 0.0), World.normal(s.rec)
+    s.heads = out
     return out
 end
 
@@ -80,16 +84,20 @@ local function angleAround(cx, cy, nx, ny)
     return math.atan(dy, dx), math.sqrt(dx * dx + dy * dy)
 end
 
+function Screws.live(s) return s.turn ~= nil end
+
 function Screws.frame(s, nx, ny)
     local list = points(s)
-    local targets = {}
-    for i, p in ipairs(list) do
-        if p.at and not p.skip then
-            local sp = Pointer.screen(p.at)
-            if sp then targets[#targets + 1] = { x = sp.x, y = sp.y, kind = 'screw', hot = s.hover == i or (s.turn and s.turn.screw == i) } end
+    if s.ui then
+        local targets = {}
+        for i, p in ipairs(list) do
+            if p.at and not p.skip then
+                local sx, sy = Geo.placed(p)
+                if sx then targets[#targets + 1] = { x = sx, y = sy, kind = 'screw', hot = s.hover == i or (s.turn and s.turn.screw == i) or false } end
+            end
         end
+        Nui.send({ type = 'targets', list = targets })
     end
-    Nui.send({ type = 'targets', list = targets })
 
     local t = s.turn
     local spin = 0.0
@@ -128,11 +136,12 @@ function Screws.frame(s, nx, ny)
             if t.turns >= Config.Screws.turns then finish(s, t) end
         end
         spin = t.turns * 360.0
-        s.rec.turn = { screw = t.screw, turns = t.turns }
+        s.rec.turn = t
+        World.wake()
         Nui.send({ type = 'gauge', gauge = { kind = 'turn', x = sp and sp.x or nx, y = sp and sp.y or ny,
             value = Geo.clamp(t.turns / Config.Screws.turns, 0.0, 1.0),
             speed = Geo.clamp((t.speed or 0) / Config.Screws.maxTurnsPerSecond, 0.0, 1.2) } })
-    else
+    elseif s.ui then
         local hover = Pointer.nearest(nx, ny, list, HOVER_PX)
         if hover ~= s.hover then
             s.hover = hover
@@ -142,14 +151,13 @@ function Screws.frame(s, nx, ny)
     end
 
     local tip, dir
+    local normal = list.normal
     if t then
-        tip = t.at - World.normal(s.rec) * (0.001 + Geo.clamp(t.turns / Config.Screws.turns, 0.0, 1.0) * 0.007)
-        dir = Geo.norm(World.normal(s.rec) * 1.0 + Tools.handDir(tip, 0.10, 0.12) * 0.35)
+        tip = t.at - normal * (0.001 + Geo.clamp(t.turns / Config.Screws.turns, 0.0, 1.0) * 0.007)
+        dir = Geo.norm(normal * 1.0 + Tools.handDir(tip, 0.10, 0.12) * 0.35)
     else
-        local p = plate()
-        local hit = Pointer.onPlane(nx, ny, World.point(s.rec, 0.0, (p and p.y or 0.010) - 0.02, 0.0), World.normal(s.rec))
-        tip = hit or World.point(s.rec, 0.0, -0.05, 0.0)
-        dir = Geo.norm(World.normal(s.rec) * 0.8 + Tools.handDir(tip, 0.10, 0.14) * 0.6)
+        tip = Pointer.onPlane(nx, ny, list.plane, normal) or list.rest
+        dir = Geo.norm(normal * 0.8 + Tools.handDir(tip, 0.10, 0.14) * 0.6)
     end
     Tools.hold('hand', 'screwdriver', tip, dir, -spin)
 end

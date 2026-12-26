@@ -44,6 +44,7 @@ function Robbery.snapshot(machine)
         id = machine.id,
         model = machine.model,
         coords = machine.coords,
+        out = machine.out,
         rot = machine.rot,
         stage = machine.stage,
         pry = machine.pry,
@@ -60,12 +61,15 @@ function Robbery.snapshot(machine)
         unpowered = machine.unpowered or false,
         tamperCut = machine.tamperCut or false,
         paid = machine.paid,
+        tow = machine.tow and { net = machine.tow.net, length = machine.tow.length, strength = machine.tow.strength, bias = machine.tow.bias } or nil,
+        flight = machine.flight,
+        drop = machine.drop,
     }
 end
 
 local placements = {}
 for _, p in ipairs(CxAtmRob.Placements or {}) do
-    placements[#placements + 1] = { model = p[1], at = vec3(p[2], p[3], p[4]), heading = p[5] }
+    placements[#placements + 1] = { model = p[1], at = vec3(p[2], p[3], p[4]), heading = p[5], out = p[6] }
 end
 for i, p in ipairs(Config.ExtraAtms or {}) do
     local c = type(p) == 'table' and p.coords
@@ -78,13 +82,14 @@ end
 
 function Robbery.locate(model, at)
     local best, bestD
+    local bank = CxAtmRob.Machines[model].bank
     for _, p in ipairs(placements) do
-        if p.model == model then
+        if p.model == model or (bank and CxAtmRob.Wall[p.model]) then
             local flat = #(vector2(p.at.x, p.at.y) - vector2(at.x, at.y))
             if flat < 0.25 and math.abs(p.at.z - at.z) < 1.5 and (not bestD or flat < bestD) then best, bestD = p, flat end
         end
     end
-    if best then return best.at, best.heading end
+    if best then return best.at, best.heading, best.out end
 end
 
 function Robbery.broadcast(machine, removed)
@@ -154,11 +159,12 @@ end
 local IDLE_SECONDS, ENDED_SECONDS = 180, 20
 
 function Robbery.stale(machine, now)
+    if machine.tow then return now - machine.lastAct > Config.Tow.timeout + 3 end
     local worker = machine.worker
     local ped = GetPlayerPed(worker)
     if not ped or ped == 0 then return true end
     if GetPlayerRoutingBucket(worker) ~= machine.bucket then return true end
-    if #(GetEntityCoords(ped) - machine.at) > CxAtmRob.Reach + 1.5 then return true end
+    if #(GetEntityCoords(ped) - (machine.workAt or machine.at)) > CxAtmRob.Reach + 1.5 then return true end
     if now - (machine.lastAct or now) > IDLE_SECONDS then return true end
     if (machine.stage == 'empty' or machine.stage == 'dead') and now - (machine.endedAt or now) > ENDED_SECONDS then return true end
     return false
@@ -201,7 +207,7 @@ function Robbery.clearCooldown(source)
     cooldownUntil[Robbery.identity(source)] = nil
 end
 
-function Robbery.create(source, model, at, rot)
+function Robbery.create(source, model, at, rot, out)
     nextId = nextId + 1
     local low, high = Config.Cassette.bundles[1], Config.Cassette.bundles[2]
     local bundles = math.random(low, high)
@@ -214,6 +220,7 @@ function Robbery.create(source, model, at, rot)
         at = at,
         coords = { x = at.x, y = at.y, z = at.z },
         rot = { x = rot.x, y = rot.y, z = rot.z },
+        out = out,
         stage = 'door',
         pry = { false, false, false },
         screws = { false, false, false, false },
@@ -385,10 +392,12 @@ function Robbery.release(source)
     working[source] = nil
     local machine = machines[id]
     if not machine or machine.worker ~= source then return end
+    local canceledTow = machine.tow ~= nil
+    machine.tow = nil
     machine.worker = nil
     machine.idleSince = os.time()
     local untouched = machine.stage == 'door' and machine.strikes == 0 and not (machine.pry[1] or machine.pry[2] or machine.pry[3])
-        and machine.openedBy == Robbery.identity(source)
+        and (canceledTow or machine.openedBy == Robbery.identity(source))
     if untouched then
         machines[id] = nil
         cooldownUntil[machine.openedBy] = nil
@@ -398,13 +407,9 @@ function Robbery.release(source)
     Robbery.broadcast(machine)
 end
 
-AddEventHandler('playerDropped', function()
-    Robbery.release(source)
-end)
-
-AddEventHandler('qbx_core:server:playerLoggedOut', function(src)
-    src = tonumber(src) or source
-    if not src or not working[src] then return end
-    TriggerClientEvent('cortex-atmrobbery:client:kicked', src, working[src])
+lib.framework.onUnloaded(function(src, reason)
+    if reason ~= 'drop' and working[src] then
+        TriggerClientEvent('cortex-atmrobbery:client:kicked', src, working[src])
+    end
     Robbery.release(src)
 end)

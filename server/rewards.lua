@@ -1,21 +1,21 @@
 Robbery = Robbery or {}
+local FW = lib.framework
 
-local function count(source, item)
-    local ok, held = pcall(function() return exports.ox_inventory:GetItemCount(source, item) end)
-    return ok and tonumber(held) or 0
+if type(FW) ~= 'table' or (tonumber(FW.version) or 0) < 2 then
+    error('^1[cortex-atmrobbery] cortex-lib framework bridge v2+ is required. Update cortex-lib.^0')
 end
 
 function Robbery.hasTool(source, tool)
     local item = Config.Tools[tool]
     if item == false then return true end
-    return count(source, item) > 0
+    return FW.items.count(source, item) > 0
 end
 
 function Robbery.toolLabel(tool)
     local item = Config.Tools[tool]
     if not item then return '' end
-    local ok, def = pcall(function() return exports.ox_inventory:Items(item) end)
-    if ok and type(def) == 'table' and def.label then return def.label end
+    local def = FW.items.definition(item)
+    if type(def) == 'table' and def.label then return def.label end
     return item
 end
 
@@ -29,10 +29,21 @@ function Robbery.payBundle(source, dyed)
     local amount = Robbery.bundleValue(dyed)
     if amount <= 0 then return true, 0 end
     local item = Config.Reward.item
-    local okCarry, canCarry = pcall(function() return exports.ox_inventory:CanCarryItem(source, item, amount) end)
-    if not okCarry or not canCarry then return false, 'carry' end
-    local okAdd, added, reason = pcall(function() return exports.ox_inventory:AddItem(source, item, amount) end)
-    if not okAdd or reason == 'unknown_outcome' then return false, 'carry', true end
-    if not added then return false, 'carry' end
+    local inv = FW.inventory()
+    if inv ~= 'ox' then
+        if item == 'black_money' and FW.kind() == 'esx' then
+            local ok, code = FW.money.add(source, 'black_money', amount, 'atm_robbery')
+            if ok then return true, amount end
+            return false, 'carry', code == 'unknown'
+        end
+        if item == 'money' or item == 'cash' or (item == 'black_money' and FW.kind() == 'qb' and not FW.items.definition('black_money')) then
+            local ok, code = FW.money.add(source, 'cash', amount, 'atm_robbery')
+            if ok then return true, amount end
+            return false, 'carry', code == 'unknown'
+        end
+    end
+    if not FW.items.canCarry(source, item, amount) then return false, 'carry' end
+    local added, code = FW.items.add(source, item, amount)
+    if not added then return false, 'carry', code == 'unknown' end
     return true, amount
 end

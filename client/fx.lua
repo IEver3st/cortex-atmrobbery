@@ -10,24 +10,15 @@ Fx.SOUNDS = {
     tool = { 'SELECT', 'HUD_FRONTEND_DEFAULT_SOUNDSET', ui = true },
     locked = { 'ERROR', 'HUD_FRONTEND_DEFAULT_SOUNDSET', ui = true },
     bite = { 'Click', 'DLC_HEIST_HACKING_SNAKE_SOUNDS' },
-    creak = { 'tumbler_turn', 'SAFE_CRACK_SOUNDSET' },
     pop = { 'Drill_Pin_Break', 'DLC_HEIST_FLEECA_SOUNDSET' },
     clang = { 'Drill_Pin_Break', 'DLC_HEIST_FLEECA_SOUNDSET' },
     plate = { 'Drill_Pin_Break', 'DLC_HEIST_FLEECA_SOUNDSET' },
-    squeak = { 'Click', 'DLC_HEIST_HACKING_SNAKE_SOUNDS' },
     cam = { 'Pin_Bad', 'DLC_HEIST_BIOLAB_PREP_HACKING_SOUNDS' },
-    screwOut = { 'Pin_Good', 'DLC_HEIST_BIOLAB_PREP_HACKING_SOUNDS' },
     probe = { 'Click', 'DLC_HEIST_HACKING_SNAKE_SOUNDS' },
-    snip = { 'Pin_Centred', 'DLC_HEIST_BIOLAB_PREP_HACKING_SOUNDS' },
     clip = { 'Click', 'DLC_HEIST_HACKING_SNAKE_SOUNDS' },
     unclip = { 'Click', 'DLC_HEIST_HACKING_SNAKE_SOUNDS' },
     spark = { 'Hack_Failed', 'DLC_HEIST_BIOLAB_PREP_HACKING_SOUNDS' },
-    disarm = { 'Pin_Good', 'DLC_HEIST_BIOLAB_PREP_HACKING_SOUNDS' },
-    hum = { 'Beep_Green', 'DLC_HEIST_HACKING_SNAKE_SOUNDS' },
-    bolt = { 'Hack_Success', 'DLC_HEIST_BIOLAB_PREP_HACKING_SOUNDS' },
     grip = { 'Click', 'DLC_HEIST_HACKING_SNAKE_SOUNDS' },
-    drawer = { 'Drill_Pin_Break', 'DLC_HEIST_FLEECA_SOUNDSET' },
-    grab = { 'PICK_UP', 'HUD_FRONTEND_DEFAULT_SOUNDSET' },
     dye = { 'Hack_Failed', 'DLC_HEIST_BIOLAB_PREP_HACKING_SOUNDS' },
     lockdown = { 'Hack_Failed', 'DLC_HEIST_BIOLAB_PREP_HACKING_SOUNDS' },
     alarm = { 'Beep_Red', 'DLC_HEIST_HACKING_SNAKE_SOUNDS' },
@@ -36,11 +27,39 @@ Fx.SOUNDS = {
 local alarms = {}
 local smokes = {}
 
+local foley = {
+    insert = { clip = 'insert', range = 5, gain = 0.65 },
+    creak = { clip = 'pry', range = 8, gain = 0.38 },
+    squeak = { clip = 'turn', range = 3, gain = 0.78 },
+    screwOut = { clip = 'turn', range = 4, gain = 0.54 },
+    snip = { clip = 'snip', range = 5, gain = 0.66 },
+    disarm = { clip = 'relay', range = 4, gain = 0.76 },
+    hum = { clip = 'relay', range = 4, gain = 0.76 },
+    bolt = { clip = 'relay', range = 5, gain = 0.68 },
+    drawer = { clip = 'drawer', range = 8, gain = 0.74 },
+    grab = { clip = 'cash', range = 4, gain = 0.60 },
+    strain = { clip = 'strain', range = 22, gain = 0.74 },
+    tear = { clip = 'tear', range = 38, gain = 1.0 },
+    impact = { clip = 'impact', range = 32, gain = 0.9 },
+}
+
+local function playFoley(sound, at, level)
+    local offset = at - GetFinalRenderedCamCoord()
+    local distance = #offset
+    if distance >= sound.range or Config.FoleyVolume <= 0 then return end
+    local yaw = math.rad(GetFinalRenderedCamRot(2).z)
+    local pan = (offset.x * math.cos(yaw) + offset.y * math.sin(yaw)) / math.max(distance, 0.8)
+    local fade = 1.0 - math.max(0.0, distance - 1.0) / (sound.range - 1.0)
+    local gain = Config.FoleyVolume * sound.gain * (level or 1.0) * fade * fade
+    Nui.send({ type = 'sound', clip = sound.clip, gain = gain, pan = pan * 0.8 })
+end
+
 local function heard(at, range)
     return #(GetFinalRenderedCamCoord() - at) <= range
 end
 
-function Fx.sound(name, at)
+function Fx.sound(name, at, level)
+    if foley[name] and at then return playFoley(foley[name], at, level) end
     local s = Fx.SOUNDS[name]
     if not s then return end
     if s.ui or not at then

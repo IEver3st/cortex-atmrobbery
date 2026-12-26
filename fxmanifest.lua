@@ -1,11 +1,10 @@
 fx_version 'cerulean'
 game 'gta5'
-lua54 'yes'
 
 name 'Cortex ATM Robbery'
 author 'GSDMODS/CORTEX'
-description 'Rob Cortex Banking ATMs by hand: pry the service door, back out the screws, read and bridge the wiring, pull the cassette'
-version '1.0.0'
+description 'Rob Cortex Banking ATMs by hand or pull a wall machine loose with a vehicle and collect the dyed bundles'
+version '1.1.0'
 
 shared_scripts {
     '@cortex-lib/init.lua',
@@ -13,6 +12,7 @@ shared_scripts {
     'shared/locale.lua',
     'shared/validate.lua',
     'shared/machines.lua',
+    'shared/geometry.lua',
     'shared/rig_bay.lua',
     'shared/rig_tools.lua',
     'shared/wiring.lua',
@@ -23,6 +23,7 @@ server_scripts {
     'server/alert.lua',
     'server/rewards.lua',
     'server/machines.lua',
+    'server/tow.lua',
     'server/main.lua',
     'server/admin.lua',
 }
@@ -32,6 +33,7 @@ client_scripts {
     'client/state.lua',
     'client/math.lua',
     'client/fx.lua',
+    'client/tow.lua',
     'client/world.lua',
     'client/camera.lua',
     'client/pointer.lua',
@@ -56,10 +58,12 @@ files {
     'stream/**/*.ytyp',
 }
 
+data_file 'DLC_ITYP_REQUEST' 'stream/split/cx_atmrob_split.ytyp'
+data_file 'DLC_ITYP_REQUEST' 'stream/mount/cx_atmrob_mount.ytyp'
 data_file 'DLC_ITYP_REQUEST' 'stream/bay/cx_atmrob_bay.ytyp'
 data_file 'DLC_ITYP_REQUEST' 'stream/tools/cx_atmrob_tools.ytyp'
 
-dependencies { 'cortex-lib', 'cortex-banking', 'cortex-banking-assets', 'ox_inventory', '/onesync' }
+dependencies { 'cortex-lib', 'cortex-banking', 'cortex-banking-assets', '/onesync' }
 
 escrow_ignore {
     'fxmanifest.lua',

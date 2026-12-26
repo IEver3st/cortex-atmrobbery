@@ -10,8 +10,10 @@ end
 
 local function describe(machine)
     local left = Robbery.remaining(machine)
-    return ('#%d %s %s at %.1f, %.1f, %.1f | %d of %d bundles left | strikes %d%s%s'):format(machine.id, machine.model, machine.stage,
-        machine.coords.x, machine.coords.y, machine.coords.z, left, machine.bundles, machine.strikes,
+    local where = machine.workAt or machine.at
+    local state = machine.tow and 'strapped' or machine.drop and ('detached ' .. machine.stage) or machine.stage
+    return ('#%d %s %s at %.1f, %.1f, %.1f | %d of %d bundles left | strikes %d%s%s'):format(machine.id, machine.model, state,
+        where.x, where.y, where.z, left, machine.bundles, machine.strikes,
         machine.worker and (' | worked by ' .. machine.worker) or '', machine.dye and ' | dyed' or '')
 end
 

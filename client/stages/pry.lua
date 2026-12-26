@@ -2,17 +2,36 @@ Pry = {}
 
 local HOVER_PX = 46
 local TRAVEL = 0.20
-local SEAM_Y = -0.006
+local LIP = 0.002
+local HOVER_DEPTH = 0.016
+local APPROACH = 0.115
 
 local function points(s)
-    local door = CxAtmRob.Bay and CxAtmRob.Bay.door
-    local out = {}
-    for i = 1, CxAtmRob.PryPoints do
-        local p = door and door.pry and door.pry[i]
-        out[i] = { at = p and World.point(s.rec, p.x, SEAM_Y, p.z), skip = s.rec.snap.pry[i] or false, x = p and p.x, z = p and p.z }
+    local known = s.seams
+    local load = s.rec.lever and s.rec.lever.value or 0
+    if known and known.bay == s.rec.bay and known.snap == s.rec.snap and known.load == load and known.point == (s.rec.lever and s.rec.lever.point) then return known end
+    local door = CxAtmRob.Bay.door
+    local frame = World.doorFrame(s.rec)
+    local out = known or {}
+    out.point = s.rec.lever and s.rec.lever.point
+    out.bay, out.snap, out.load, out.frame = s.rec.bay, s.rec.snap, load, frame
+    for i, p in ipairs(door.pry) do
+        local point = out[i]
+        if not point then
+            local top = p.z >= door.h * 0.5 - LIP
+            point = { top = top, x = p.x + (top and 0 or LIP), z = p.z + (top and LIP or 0) }
+            out[i] = point
+        end
+        point.at = Geo.toWorld(frame, point.x, -LIP, point.z)
+        point.edge = point.top and frame.up or frame.right
+        point.skip, point.view = s.rec.snap.pry[i], nil
     end
+    out.plane = frame.at - frame.forward * HOVER_DEPTH
+    s.seams = out
     return out
 end
+
+Pry.points = points
 
 local function zoneFor(s, point)
     local z = Config.Pry.zone
@@ -22,13 +41,13 @@ end
 
 function Pry.enter(s)
     s.lever = nil
-    s.rec.lever = nil
+    World.flexDoor(s.rec)
     Nui.send({ type = 'tools', list = {}, active = false })
 end
 
 function Pry.exit(s)
     s.lever = nil
-    s.rec.lever = nil
+    World.flexDoor(s.rec)
     Nui.send({ type = 'gauge', gauge = false })
     Nui.send({ type = 'targets', list = {} })
     Tools.drop('hand')
@@ -36,7 +55,7 @@ end
 
 local function release(s)
     s.lever = nil
-    s.rec.lever = nil
+    World.flexDoor(s.rec)
     Nui.send({ type = 'gauge', gauge = false })
 end
 
@@ -52,7 +71,6 @@ end
 
 local function pop(s, l)
     release(s)
-    Fx.sound('creak', l.at, 0.7)
     CreateThread(function()
         local ok = Rob.await('pry', s.id, l.point)
         if Rob.session ~= s then return end
@@ -65,22 +83,54 @@ local function pop(s, l)
     end)
 end
 
-function Pry.frame(s, nx, ny)
-    local list = points(s)
-    local targets = {}
-    for i, p in ipairs(list) do
-        if p.at and not p.skip then
-            local sp = Pointer.screen(p.at)
-            if sp then targets[#targets + 1] = { x = sp.x, y = sp.y, kind = 'seam', hot = s.hover == i or (s.lever and s.lever.point == i) } end
+function Pry.live(s) return s.lever ~= nil end
+
+local function holdBar(list, lever, nx, ny)
+    local frame = list.frame
+    local seam, tip, dir, edge
+    if lever then
+        seam = list[lever.point]
+        tip, edge = seam.at, seam.edge
+    else
+        tip = Pointer.onPlane(nx, ny, list.plane, -frame.forward) or list.plane
+        dir, edge = Tools.handDir(tip, 0.19, 0.34), frame.up
+        local distance = APPROACH
+        for _, point in ipairs(list) do
+            if not point.skip then
+                local d = #(point.at - tip)
+                if d < distance then seam, distance = point, d end
+            end
+        end
+        if seam then
+            local weight = Geo.ease((APPROACH - distance) / (APPROACH - 0.025))
+            local grip = seam.top and (-frame.forward + frame.right * 0.24 - frame.up * 0.31)
+                or (-frame.forward - frame.right * 0.48 - frame.up * 0.58)
+            dir = Geo.lerp(dir, Geo.norm(grip), weight)
+            edge = Geo.lerp(edge, seam.edge, weight)
         end
     end
+    if lever then
+        local pull = lever.value
+        if seam.top then
+            dir = -frame.forward + frame.right * (0.24 - pull * 0.12) - frame.up * (0.31 + pull * 0.45)
+        else
+            dir = -frame.forward - frame.right * (0.48 + pull * 0.32) - frame.up * (0.58 + pull * 0.38)
+        end
+    end
+    Tools.hold('hand', 'crowbar', tip, dir, 0.0, nil, Geo.cross(edge, dir))
+end
+
+function Pry.frame(s, nx, ny)
+    local list
     local l = s.lever
     if l then
-        local raw = (ny - l.startY) / TRAVEL
-        local tremor = math.sin(GetGameTimer() * 0.031) * 0.012 * Geo.clamp(raw * 1.4, 0.0, 1.0)
-        l.value = Geo.clamp(raw + tremor, 0.0, 1.05)
-        s.rec.lever = { point = l.point, value = Geo.clamp(l.value, 0.0, 1.0) }
         local now = GetGameTimer()
+        local raw = (ny - l.startY) / TRAVEL
+        local tremor = math.sin(now * 0.031) * 0.012 * Geo.clamp(raw * 1.4, 0.0, 1.0)
+        l.value = Geo.clamp(raw + tremor, 0.0, 1.05)
+        World.flexDoor(s.rec, l.point, math.floor(math.min(l.value, 1.0) * 64 + 0.5) / 64)
+        list = points(s)
+        l.at = list[l.point].at
         if l.value >= Config.Pry.slipAt then
             slip(s)
         elseif l.value >= l.low and l.value <= l.high then
@@ -96,13 +146,15 @@ function Pry.frame(s, nx, ny)
             l.inZone = nil
             l.groaned = false
         end
-        if s.lever then
-            local sp = Pointer.screen(l.at)
-            Nui.send({ type = 'gauge', gauge = { kind = 'lever', x = sp and sp.x or nx, y = sp and sp.y or ny, value = l.value,
-                low = l.low, high = l.high, slip = Config.Pry.slipAt,
-                hold = l.inZone and Geo.clamp((now - l.inZone) / Config.Pry.holdMs, 0.0, 1.0) or 0 } })
+        if s.lever and s.ui then
+            local x, y = Geo.placed(list[l.point])
+            local hold = l.inZone and Geo.clamp((now - l.inZone) / Config.Pry.holdMs, 0.0, 1.0) or 0
+            Nui.lever(x or nx, y or ny, l.value, l.low, l.high, Config.Pry.slipAt, hold)
         end
     else
+        list = points(s)
+    end
+    if not l and s.ui then
         local hover = Pointer.nearest(nx, ny, list, HOVER_PX)
         if hover ~= s.hover then
             s.hover = hover
@@ -110,20 +162,18 @@ function Pry.frame(s, nx, ny)
         end
         Nui.send({ type = 'hover', label = hover and L('hud.seam') or false })
     end
-    Nui.send({ type = 'targets', list = targets })
-
-    local tip, dir
-    if s.lever then
-        tip = s.lever.at - World.normal(s.rec) * 0.004
-        local v = Geo.view
-        local push = s.lever.point == 3 and v.up or -v.right
-        dir = Geo.norm(Tools.handDir(tip, 0.10, 0.20) + push * (0.10 + s.lever.value * 0.55))
-    else
-        local hit = Pointer.onPlane(nx, ny, World.point(s.rec, 0.0, SEAM_Y - 0.012, 0.0), World.normal(s.rec))
-        tip = hit or World.point(s.rec, 0.0, -0.05, 0.0)
-        dir = Tools.handDir(tip, 0.12, 0.20)
+    if s.ui then
+        local targets = {}
+        for i, p in ipairs(list) do
+            if p.at and not p.skip then
+                local sx, sy = Geo.placed(p)
+                if sx then targets[#targets + 1] = { x = sx, y = sy, kind = 'seam', hot = s.hover == i or (s.lever and s.lever.point == i) or false } end
+            end
+        end
+        Nui.send({ type = 'targets', list = targets })
     end
-    Tools.hold('hand', 'crowbar', tip, dir, 90.0)
+
+    holdBar(list, s.lever, nx, ny)
 end
 
 function Pry.down(s, button, nx, ny)
@@ -134,7 +184,7 @@ function Pry.down(s, button, nx, ny)
     if not hover then return end
     local low, high = zoneFor(s, hover)
     s.lever = { point = hover, at = list[hover].at, startY = ny, value = 0.0, low = low, high = high }
-    Fx.sound('bite', list[hover].at)
+    Fx.sound('insert', list[hover].at)
 end
 
 function Pry.up(s, button)

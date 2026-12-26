@@ -115,7 +115,7 @@ function Cassette.down(s, nx, ny)
         Fx.sound('grip', at, 0.6)
         return
     end
-    if s.grabbing then return end
+    if s.grabbing or s.rec.lifted or s.rec.anims.drawer then return end
     local list = bundles(s)
     local hover = Pointer.nearest(nx, ny, list, BUNDLE_PX)
     if not hover then return end
@@ -126,6 +126,7 @@ function Cassette.down(s, nx, ny)
         if Rob.session ~= s then return end
         s.grabbing = nil
         if not result or not result.ok then
+            if result and result.error == 'unconfirmed' then Rob.notify('error', L('cassette.unconfirmed')) end
             if result and result.error == 'carry' then Rob.notify('error', L('cassette.carry')) end
             return
         end
